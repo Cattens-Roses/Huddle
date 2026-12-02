@@ -18,6 +18,7 @@ pub enum PastedPicture {
 use unicode_segmentation::UnicodeSegmentation;
 
 mod element;
+mod typing;
 
 actions!(
     input,
@@ -197,6 +198,7 @@ fn offset_to_utf16(text: &str, offset: usize) -> usize {
 }
 
 pub struct Input {
+    typing: typing::Typing,
     focus_handle: FocusHandle,
     hint: SharedString,
     icon: Option<SharedString>,
@@ -228,6 +230,7 @@ pub struct Input {
 impl Input {
     pub fn new(hint: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
+            typing: typing::Typing::default(),
             focus_handle: cx.focus_handle(),
             hint: hint.into(),
             icon: None,
@@ -295,6 +298,12 @@ impl Input {
     /// Shift+Enter inserts a line break. Enter still submits.
     pub fn growing(mut self) -> Self {
         self.growing = true;
+        self
+    }
+
+    /// Smooth ink and caret feedback for direct typing in a composer.
+    pub fn animated_typing(mut self) -> Self {
+        self.typing.enabled = true;
         self
     }
 
@@ -383,6 +392,7 @@ impl Input {
     }
 
     pub fn set_text(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.typing.reset();
         self.content = text.into();
         self.selected_range = self.content.len()..self.content.len();
         self.selection_reversed = false;
@@ -730,6 +740,7 @@ impl Input {
     }
 
     fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.typing.reset();
         let offset = clamp_offset(&self.content, offset);
         self.selected_range = offset..offset;
         self.selection_reversed = false;
@@ -738,6 +749,7 @@ impl Input {
     }
 
     fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        self.typing.reset();
         let offset = clamp_offset(&self.content, offset);
         self.preferred_x = None;
         match self.selection_reversed {
@@ -770,6 +782,21 @@ impl Input {
     }
 
     fn splice(&mut self, range: &Range<usize>, text: &str) {
+        if self.typing.enabled
+            && !self.masked
+            && self.marked_range.is_none()
+            && self.selected_range.is_empty()
+            && range.len() <= 4
+            && !text.contains('\n')
+            && text.graphemes(true).count() <= 1
+        {
+            self.typing.edit(
+                range.start..range.start + text.len(),
+                std::time::Instant::now(),
+            );
+        } else {
+            self.typing.reset();
+        }
         self.content =
             (self.content[..range.start].to_owned() + text + &self.content[range.end..]).into();
     }
@@ -978,6 +1005,7 @@ impl EntityInputHandler for Input {
     ) {
         let range = self.edited_range(range_utf16.as_ref());
         self.splice(&range, text);
+        self.typing.reset();
         if let Some(edit) = self.edit.clone() {
             edit(&self.content, cx);
         }

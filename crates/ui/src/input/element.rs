@@ -161,6 +161,7 @@ impl Element for Text {
         };
 
         let font_size = style.font_size.to_pixels(window.rem_size());
+        let runs = super::typing::reveal_runs(runs, typing_reveal(input, window, cx));
         let line = window
             .text_system()
             .shape_line(text, font_size, &runs, None);
@@ -247,13 +248,14 @@ impl Element for Text {
                 y += line_height * (line.wrap_boundaries.len() + 1) as f32;
             }
             if focused && let Some(caret) = painted.caret.take() {
-                window.paint_quad(caret);
+                paint_caret(&self.input, caret, bounds, window, cx);
             }
             self.input.update(cx, |input, _| {
                 input.last_lines = lines;
                 input.last_layout = None;
                 input.last_bounds = Some(bounds);
             });
+            typing_frame(&self.input, window, cx);
             return;
         }
 
@@ -275,7 +277,7 @@ impl Element for Text {
         .ok();
 
         if focused && let Some(caret) = painted.caret.take() {
-            window.paint_quad(caret);
+            paint_caret(&self.input, caret, bounds, window, cx);
         }
 
         self.input.update(cx, |input, _| {
@@ -283,6 +285,7 @@ impl Element for Text {
             input.last_lines.clear();
             input.last_bounds = Some(bounds);
         });
+        typing_frame(&self.input, window, cx);
     }
 }
 
@@ -329,6 +332,7 @@ fn prepaint_growing(
     .into_iter()
     .filter(|run| run.len > 0)
     .collect::<Vec<_>>();
+    let runs = super::typing::reveal_runs(runs, typing_reveal(input, window, cx));
     let lines: Vec<WrappedLine> = window
         .text_system()
         .shape_text(
@@ -387,6 +391,60 @@ fn prepaint_growing(
         caret,
         selection: None,
         selections,
+    }
+}
+
+fn typing_reveal(
+    input: &Input,
+    window: &Window,
+    cx: &App,
+) -> Option<(std::ops::Range<usize>, f32)> {
+    if input.masked
+        || input.marked_range.is_some()
+        || !input.selected_range.is_empty()
+        || input.selecting
+        || !input.focus_handle.is_focused(window)
+        || !crate::motion::animates(cx)
+    {
+        return None;
+    }
+    input.typing.reveal(std::time::Instant::now())
+}
+
+fn paint_caret(
+    field: &Entity<Input>,
+    mut caret: PaintQuad,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let animate = crate::motion::animates(cx);
+    field.update(cx, |input, _| {
+        if input.typing.enabled
+            && animate
+            && !input.masked
+            && input.marked_range.is_none()
+            && input.selected_range.is_empty()
+            && !input.selecting
+        {
+            let target = caret.bounds.origin - bounds.origin;
+            caret.bounds.origin =
+                bounds.origin + input.typing.caret(target, std::time::Instant::now());
+        } else {
+            input.typing.reset();
+        }
+    });
+    window.paint_quad(caret);
+}
+
+fn typing_frame(field: &Entity<Input>, window: &mut Window, cx: &mut App) {
+    let input = field.read(cx);
+    if crate::motion::animates(cx)
+        && input.focus_handle.is_focused(window)
+        && input.typing.running(std::time::Instant::now())
+    {
+        let field = field.clone();
+        window.on_next_frame(move |_, cx| field.update(cx, |_, cx| cx.notify()));
     }
 }
 

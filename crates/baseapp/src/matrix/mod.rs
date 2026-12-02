@@ -673,8 +673,18 @@ impl MatrixClient {
             password: cx.new(|cx| Input::new("huddle-password-hint", cx).masked()),
             confirm_password: cx.new(|cx| Input::new("huddle-confirm-hint", cx).masked()),
             step_field: cx.new(|cx| Input::new("huddle-code-hint", cx)),
-            draft: cx.new(|cx| Input::new("huddle-composer-hint", cx).tucked().growing()),
-            thread_draft: cx.new(|cx| Input::new("huddle-thread-hint", cx).tucked().growing()),
+            draft: cx.new(|cx| {
+                Input::new("huddle-composer-hint", cx)
+                    .tucked()
+                    .growing()
+                    .animated_typing()
+            }),
+            thread_draft: cx.new(|cx| {
+                Input::new("huddle-thread-hint", cx)
+                    .tucked()
+                    .growing()
+                    .animated_typing()
+            }),
             field: cx.new(|cx| Input::new("huddle-join-hint", cx)),
             profile_name: cx.new(|cx| Input::new("huddle-profile-hint", cx)),
             profile: profile::Panel::new(cx),
