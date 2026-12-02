@@ -161,6 +161,7 @@ impl Element for Text {
         };
 
         let font_size = style.font_size.to_pixels(window.rem_size());
+        let runs = super::proofreading::underline(runs, &input.spelling, theme.danger);
         let runs = super::typing::reveal_runs(runs, typing_reveal(input, window, cx));
         let line = window
             .text_system()
@@ -332,6 +333,7 @@ fn prepaint_growing(
     .into_iter()
     .filter(|run| run.len > 0)
     .collect::<Vec<_>>();
+    let runs = super::proofreading::underline(runs, &input.spelling, theme.danger);
     let runs = super::typing::reveal_runs(runs, typing_reveal(input, window, cx));
     let lines: Vec<WrappedLine> = window
         .text_system()
@@ -591,9 +593,44 @@ impl Render for Input {
             .and_then(|item| item.text())
             .is_some();
         let context_menu = self.context_menu.map(|position| {
+            let mut corrections = Vec::new();
+            if let Some(issue) = self.spelling_target.and_then(|at| {
+                self.spelling
+                    .iter()
+                    .find(|issue| issue.range.contains(&at) || issue.range.end == at)
+            }) {
+                corrections
+                    .push(MenuItem::new("spelling-title", "Spelling suggestions").disabled());
+                for (index, suggestion) in issue.suggestions.iter().take(5).enumerate() {
+                    let issue = issue.clone();
+                    let suggestion = suggestion.clone();
+                    corrections.push(
+                        MenuItem::new(format!("spelling-fix-{index}"), suggestion.clone())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.correct_spelling(&issue, &suggestion, window, cx);
+                                this.context_menu = None;
+                                cx.notify();
+                            })),
+                    );
+                }
+                if issue.suggestions.is_empty() {
+                    corrections.push(MenuItem::new("spelling-none", "No suggestions").disabled());
+                }
+                corrections.push(MenuItem::separator("spelling-separator"));
+            } else if self.spell_check && self.spelling_available == Some(false) {
+                corrections.push(
+                    MenuItem::new(
+                        "spelling-unavailable",
+                        "Spelling unavailable — check Windows language settings",
+                    )
+                    .disabled(),
+                );
+                corrections.push(MenuItem::separator("spelling-separator"));
+            }
             Popup::new(
                 position,
                 Menu::new("input-context-menu")
+                    .items(corrections)
                     .item(
                         MenuItem::new("cut", t!("menu-cut"))
                             .icon("icons/scissors.svg")
@@ -748,6 +785,32 @@ mod tests {
                 .into_iter()
                 .collect()
         })
+    }
+
+    #[gpui::test]
+    fn spelling_corrections_handle_unicode_and_reject_stale_or_masked_text(
+        cx: &mut TestAppContext,
+    ) {
+        cx.add_empty_window().update(|window, cx| {
+            let field = cx.new(|cx| Input::new("Message", cx).growing());
+            field.update(cx, |field, cx| {
+                field.set_text("Cześć wrld 👋", cx);
+                let at = field.content.find("wrld").unwrap();
+                let issue = super::super::proofreading::Issue {
+                    range: at..at + 4,
+                    word: "wrld".into(),
+                    suggestions: vec!["world".into()],
+                };
+                assert!(field.correct_spelling(&issue, "world", window, cx));
+                assert_eq!(field.content.as_ref(), "Cześć world 👋");
+                assert_eq!(field.selected_range, at + 5..at + 5);
+                assert!(!field.correct_spelling(&issue, "other", window, cx));
+                field.set_text("Cześć wrld 👋", cx);
+                field.set_masked(true, cx);
+                assert!(!field.correct_spelling(&issue, "world", window, cx));
+                assert_eq!(field.content.as_ref(), "Cześć wrld 👋");
+            });
+        });
     }
 
     #[gpui::test]

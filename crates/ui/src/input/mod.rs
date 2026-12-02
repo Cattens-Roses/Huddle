@@ -18,6 +18,7 @@ pub enum PastedPicture {
 use unicode_segmentation::UnicodeSegmentation;
 
 mod element;
+mod proofreading;
 mod typing;
 
 actions!(
@@ -198,6 +199,12 @@ fn offset_to_utf16(text: &str, offset: usize) -> usize {
 }
 
 pub struct Input {
+    spell_check: bool,
+    spelling: Vec<proofreading::Issue>,
+    spelling_available: Option<bool>,
+    spelling_target: Option<usize>,
+    spelling_revision: u64,
+    spell_task: Option<gpui::Task<()>>,
     typing: typing::Typing,
     focus_handle: FocusHandle,
     hint: SharedString,
@@ -231,6 +238,12 @@ impl Input {
     pub fn new(hint: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
             typing: typing::Typing::default(),
+            spell_check: false,
+            spelling: Vec::new(),
+            spelling_available: None,
+            spelling_target: None,
+            spelling_revision: 0,
+            spell_task: None,
             focus_handle: cx.focus_handle(),
             hint: hint.into(),
             icon: None,
@@ -307,6 +320,61 @@ impl Input {
         self
     }
 
+    /// Local spelling checks and correction suggestions in the context menu.
+    pub fn proofreading(mut self) -> Self {
+        self.spell_check = true;
+        self
+    }
+
+    fn schedule_proofreading(&mut self, cx: &mut Context<Self>) {
+        self.spelling_revision = self.spelling_revision.wrapping_add(1);
+        self.spell_task = None;
+        self.spelling.clear();
+        self.spelling_available = None;
+        if !self.spell_check
+            || self.masked
+            || self.marked_range.is_some()
+            || self.content.is_empty()
+            || self.content.len() > 16000
+        {
+            return;
+        }
+        let revision = self.spelling_revision;
+        let text = self.content.clone();
+        self.spell_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let result = cx
+                .background_executor()
+                .spawn(async move { proofreading::check(&text) })
+                .await;
+            this.update(cx, |input, cx| {
+                if input.spelling_revision == revision {
+                    input.spelling = result.issues;
+                    input.spelling_available = Some(result.available);
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn correct_spelling(
+        &mut self,
+        issue: &proofreading::Issue,
+        suggestion: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.masked || self.content.get(issue.range.clone()) != Some(issue.word.as_str()) {
+            return false;
+        }
+        let range = self.range_to_utf16(&issue.range);
+        self.replace_text_in_range(Some(range), suggestion, window, cx);
+        true
+    }
+
     /// Receives an image pasted into a growing field. Text pastes are unchanged.
     pub fn on_paste_image(
         &mut self,
@@ -369,6 +437,7 @@ impl Input {
         self.marked_range = None;
         self.preferred_x = None;
         self.note_growth();
+        self.schedule_proofreading(cx);
         cx.notify();
     }
 
@@ -381,6 +450,7 @@ impl Input {
     /// caret and the selection survive the flip.
     pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
         self.masked = masked;
+        self.schedule_proofreading(cx);
         cx.notify();
     }
 
@@ -402,6 +472,7 @@ impl Input {
         if self.growing {
             self.rows = self.content.split('\n').count().max(1);
         }
+        self.schedule_proofreading(cx);
         cx.notify();
     }
 
@@ -677,6 +748,7 @@ impl Input {
         self.focus(window, cx);
         self.activity(window, cx);
         if event.button == MouseButton::Right {
+            self.spelling_target = Some(self.offset_for(event.position));
             self.context_menu = Some(event.position);
             window.prevent_default();
             cx.notify();
@@ -782,6 +854,9 @@ impl Input {
     }
 
     fn splice(&mut self, range: &Range<usize>, text: &str) {
+        self.spelling_revision = self.spelling_revision.wrapping_add(1);
+        self.spelling.clear();
+        self.spell_task = None;
         if self.typing.enabled
             && !self.masked
             && self.marked_range.is_none()
@@ -992,6 +1067,7 @@ impl EntityInputHandler for Input {
         self.marked_range.take();
         self.preferred_x = None;
         self.note_growth();
+        self.schedule_proofreading(cx);
         cx.notify();
     }
 
@@ -1023,6 +1099,7 @@ impl EntityInputHandler for Input {
         self.selection_reversed = false;
         self.preferred_x = None;
         self.note_growth();
+        self.schedule_proofreading(cx);
         cx.notify();
     }
 

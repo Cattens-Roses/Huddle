@@ -678,12 +678,14 @@ impl MatrixClient {
                     .tucked()
                     .growing()
                     .animated_typing()
+                    .proofreading()
             }),
             thread_draft: cx.new(|cx| {
                 Input::new("huddle-thread-hint", cx)
                     .tucked()
                     .growing()
                     .animated_typing()
+                    .proofreading()
             }),
             field: cx.new(|cx| Input::new("huddle-join-hint", cx)),
             profile_name: cx.new(|cx| Input::new("huddle-profile-hint", cx)),
