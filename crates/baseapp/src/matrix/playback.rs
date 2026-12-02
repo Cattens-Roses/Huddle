@@ -118,6 +118,9 @@ pub(super) fn mime(name: &str) -> Option<&'static str> {
             "mov" => "video/quicktime",
             "mkv" => "video/x-matroska",
             "webm" => "video/webm",
+            "avi" => "video/x-msvideo",
+            "wmv" => "video/x-ms-wmv",
+            "mpg" | "mpeg" => "video/mpeg",
             "mp3" => "audio/mpeg",
             "m4a" => "audio/mp4",
             "aac" => "audio/aac",
@@ -220,7 +223,20 @@ fn mp4_has_audio(bytes: &[u8]) -> bool {
     scan(bytes, 0)
 }
 
-/// Validate the complete stream before allowing an upload, including its codecs.
+/// Extract optional upload metadata without blocking original video attachments
+/// when the local decoder cannot handle their codec or create a preview.
+pub(super) fn prepare_upload(bytes: &[u8], mime: &str) -> Result<Metadata> {
+    match inspect(bytes, mime) {
+        Ok(metadata) => Ok(metadata),
+        Err(error) if mime.starts_with("video/") && !bytes.is_empty() => {
+            log::warn!("Video metadata unavailable; keeping the original upload: {error:#}");
+            Ok(Metadata::default())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Validate the complete stream, including its codecs, for local playback.
 pub(super) fn inspect(bytes: &[u8], mime: &str) -> Result<Metadata> {
     std::panic::catch_unwind(|| inspect_inner(bytes, mime))
         .unwrap_or_else(|_| Err(anyhow!("Malformed media data")))
@@ -1179,6 +1195,18 @@ mod tests {
         assert!(inspect(MP4, "video/webm").is_err());
         assert!(inspect(&MP4[..32], "video/mp4").is_err());
         assert!(inspect(include_bytes!("../../tests/media/tone.wav"), "audio/mpeg").is_err());
+    }
+
+    #[test]
+    fn video_upload_keeps_original_available_when_local_processing_fails() {
+        let bytes = &include_bytes!("../../tests/media/clip.mp4")[..32];
+        assert!(inspect(bytes, "video/mp4").is_err());
+        let metadata = prepare_upload(bytes, "video/mp4").unwrap();
+        assert_eq!((metadata.width, metadata.height), (0, 0));
+        assert!(metadata.thumbnail.is_none());
+        assert!(metadata.duration.is_none());
+        assert!(prepare_upload(&[], "video/mp4").is_err());
+        assert!(prepare_upload(b"invalid audio", "audio/mpeg").is_err());
     }
 
     fn wav() -> Vec<u8> {

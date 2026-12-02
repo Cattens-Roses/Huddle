@@ -2506,7 +2506,7 @@ impl MatrixClient {
                 cx.spawn(async move |this, cx| {
                     let (bytes, result) = cx
                         .background_spawn(async move {
-                            let result = playback::inspect(&bytes, mime);
+                            let result = playback::prepare_upload(&bytes, mime);
                             (bytes, result)
                         })
                         .await;

@@ -1306,3 +1306,52 @@ async fn encrypted_file_downloads_verify_hashes_before_publishing() {
     .await
     .expect("Encrypted download test timed out");
 }
+
+#[tokio::test]
+async fn original_video_upload_survives_local_processing_failure_without_changing_bytes() {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        let (server, client, room) = room_admin_tests::setup(false).await;
+        let bytes = include_bytes!("../../tests/media/clip.mp4")[..32].to_vec();
+        let metadata = super::super::playback::prepare_upload(&bytes, "video/mp4").unwrap();
+        let (outbox, mut updates) = ui::unbounded();
+        handle(
+            &client,
+            &outbox,
+            &Arc::new(Shared::default()),
+            Command::Picture {
+                room,
+                name: "original.mp4".into(),
+                mime: "video/mp4".into(),
+                bytes: bytes.clone(),
+                width: metadata.width,
+                height: metadata.height,
+                duration: metadata.duration,
+                thumbnail: metadata.thumbnail,
+                caption: "Keep my caption".into(),
+                local: 1,
+                reply: None,
+                thread: None,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            updates.next().await,
+            Some(Update::Sent { event: Some(_), .. })
+        ));
+        let traffic = server.traffic.lock().unwrap();
+        assert_eq!(traffic.uploads.len(), 1);
+        assert_eq!(traffic.uploads[0], ("video/mp4".into(), bytes.clone()));
+        assert_eq!(traffic.sent.len(), 1);
+        let sent = &traffic.sent[0];
+        assert_eq!(sent["msgtype"], "m.video");
+        assert_eq!(sent["filename"], "original.mp4");
+        assert_eq!(sent["body"], "Keep my caption");
+        assert_eq!(sent["info"]["size"], bytes.len());
+        assert!(sent["info"].get("w").is_none());
+        assert!(sent["info"].get("h").is_none());
+        assert!(sent["info"].get("thumbnail_url").is_none());
+    })
+    .await
+    .unwrap();
+}
