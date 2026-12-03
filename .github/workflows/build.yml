@@ -50,11 +50,16 @@ jobs:
           SHORT="${GITHUB_SHA:0:7}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             VER="$BASE"
+            DEB_VER="1:${BASE}-1"
           else
             # Use -gSHA (not +SHA): '+' breaks some apt/URL clients on GitHub Pages.
             VER="${BASE}-g${SHORT}"
+            # Epoch 1 upgrades every legacy -gSHA package. Numeric snapshots
+            # increase with each build; ~ keeps them below the tagged release.
+            DEB_VER="1:${BASE}~beta.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT:-1}.g${SHORT}-1"
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "deb_version=$DEB_VER" >> "$GITHUB_OUTPUT"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "HUDDLE_BUILD_VERSION=$VER" >> "$GITHUB_ENV"
           echo "HUDDLE_VERSION=$VER" >> "$GITHUB_ENV"
@@ -98,6 +103,7 @@ jobs:
           TARGET: ${{ matrix.target }}
           DEB_ARCH: amd64
           HUDDLE_VERSION: ${{ steps.ver.outputs.version }}
+          HUDDLE_DEB_VERSION: ${{ steps.ver.outputs.deb_version }}
         run: bash packaging/linux/build-deb.sh
 
       - name: Build the RPM package
