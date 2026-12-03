@@ -1,3 +1,7 @@
+[net]
+# Use Git's HTTP transport for dependencies (libgit2 can reject HTTP 103 on macOS).
+git-fetch-with-cli = true
+
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 
