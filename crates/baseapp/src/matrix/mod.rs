@@ -5729,7 +5729,7 @@ impl MatrixClient {
 
         let edited = message
             .edited
-            .then(|| message_metadata(theme).child("(edited)"));
+            .then(|| message_metadata(theme).self_start().child("(edited)"));
 
         let content = div()
             .flex()
