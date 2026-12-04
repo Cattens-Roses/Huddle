@@ -9,6 +9,7 @@ mod playback;
 mod profile;
 mod rail_groups;
 mod receipts;
+mod reply_preview;
 mod rich;
 mod room_settings;
 mod spaces;
@@ -459,6 +460,7 @@ pub struct MatrixClient {
     mute_pending: std::collections::HashSet<OwnedRoomId>,
     mute_overrides: HashMap<OwnedRoomId, bool>,
     timelines: HashMap<OwnedRoomId, Timeline>,
+    reply_previews: RefCell<Cache<reply_preview::State>>,
     members: HashMap<OwnedRoomId, Vec<Member>>,
     show_members: bool,
     list: ListState,
@@ -598,6 +600,7 @@ impl MatrixClient {
             mute_pending: Default::default(),
             mute_overrides: HashMap::new(),
             timelines: HashMap::new(),
+            reply_previews: RefCell::new(Cache::new(1024 * 1024, 128, reply_preview::weight)),
             members: HashMap::new(),
             show_members: true,
             list: list.clone(),
@@ -949,6 +952,7 @@ impl MatrixClient {
                 self.mute_pending.clear();
                 self.mute_overrides.clear();
                 self.timelines.clear();
+                self.reply_previews.borrow_mut().clear();
                 self.members.clear();
                 self.room = None;
                 self.space = None;
@@ -1226,6 +1230,24 @@ impl MatrixClient {
                     self.live(room.clone(), event);
                 }
             }
+            Update::ReplyLoaded {
+                user,
+                room,
+                event,
+                message,
+            } => {
+                if self.me.as_ref().is_some_and(|me| me.id == user) {
+                    let key = reply_preview::key(&room, &event);
+                    let mut cache = self.reply_previews.borrow_mut();
+                    if !matches!(cache.get(&key), Some(reply_preview::State::Deleted)) {
+                        cache.insert(
+                            key,
+                            message
+                                .map_or(reply_preview::State::Missing, reply_preview::State::Ready),
+                        );
+                    }
+                }
+            }
             Update::Thread { room, root, events } => self.thread_loaded(room, root, events),
             Update::Members { room, members } => {
                 self.members.insert(room, members);
@@ -1403,6 +1425,7 @@ impl MatrixClient {
 
     /// Reloads timelines after keys arrive so older encrypted messages can be read.
     fn unlocked(&mut self, cx: &mut Context<Self>) {
+        self.reply_previews.borrow_mut().clear();
         for timeline in self.timelines.values_mut() {
             timeline.loaded = false;
         }
@@ -1547,6 +1570,7 @@ impl MatrixClient {
     }
 
     fn live(&mut self, room: OwnedRoomId, event: Event) -> Option<(String, String)> {
+        self.update_reply_relation(&room, &event);
         let preview = match &event {
             Event::Message(message)
                 if self.my_id().as_ref() != Some(&message.sender)
@@ -5809,7 +5833,7 @@ impl MatrixClient {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
-        let original = self.timeline().and_then(|timeline| timeline.find(target));
+        let original = self.reply_source(target);
         let index = self
             .timeline()
             .and_then(|timeline| match timeline.locate(target) {
@@ -5855,16 +5879,19 @@ impl MatrixClient {
                         .text_color(hue(original.sender.as_str()))
                         .child(original.sender_name.clone()),
                 )
+                .when_some(
+                    original
+                        .picture
+                        .as_ref()
+                        .filter(|_| original.kind == MessageKind::Image),
+                    |row, picture| row.child(self.reply_image(key, picture, cx)),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(match original.kind {
-                            MessageKind::Image => "Sent an image".to_owned(),
-                            MessageKind::Encrypted => "Encrypted message".to_owned(),
-                            _ => rich::preview(&original.rich),
-                        }),
+                        .child(self.reply_text(&original)),
                 ),
             None => row.italic().child("Replying to an older message"),
         };
@@ -7348,17 +7375,30 @@ impl MatrixClient {
             ))
         } else {
             replying.map(|target| {
+                let original = self.reply_source(&target.id);
+                let picture = original
+                    .as_ref()
+                    .filter(|message| message.kind == MessageKind::Image)
+                    .and_then(|message| message.picture.as_ref());
                 banner(
                     div()
                         .flex()
-                        .gap_1()
+                        .items_center()
+                        .gap_2()
+                        .when_some(picture, |row, picture| {
+                            row.child(self.reply_image("compose", picture, cx))
+                        })
                         .child("Replying to")
                         .child(
                             div()
+                                .flex_none()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.foreground)
                                 .child(target.name),
                         )
+                        .when_some(original.as_ref(), |row, original| {
+                            row.child(div().min_w_0().truncate().child(self.reply_text(original)))
+                        })
                         .into_any_element(),
                     "cancel-reply",
                     cx,

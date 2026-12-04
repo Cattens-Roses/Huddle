@@ -220,6 +220,10 @@ pub enum Command {
         cancel: Arc<crate::downloads::Cancel>,
     },
     LoadSpaceNames(OwnedRoomId),
+    LoadReply {
+        room: OwnedRoomId,
+        event: OwnedEventId,
+    },
     MuteRoom {
         room: OwnedRoomId,
         muted: bool,
@@ -419,6 +423,12 @@ pub enum Update {
     },
     HistoryFailed {
         room: OwnedRoomId,
+    },
+    ReplyLoaded {
+        user: OwnedUserId,
+        room: OwnedRoomId,
+        event: OwnedEventId,
+        message: Option<Box<Message>>,
     },
     Thread {
         room: OwnedRoomId,
@@ -1301,6 +1311,43 @@ async fn handle(
                 let names = cached_space_names(client, &room, Some(outbox)).await;
                 post(outbox, Update::SpaceNames { user, names });
             }
+        }
+        Command::LoadReply { room: id, event } => {
+            let user = client
+                .user_id()
+                .ok_or_else(|| anyhow!("not signed in"))?
+                .to_owned();
+            let message = async {
+                let room = joined(client, &id)?;
+                let raw = room
+                    .event(
+                        &event,
+                        Some(
+                            matrix_sdk::config::RequestConfig::short_retry()
+                                .retry_limit(0)
+                                .timeout(Duration::from_secs(8)),
+                        ),
+                    )
+                    .await?;
+                Ok::<_, anyhow::Error>(match parse(&room, raw.raw()).await {
+                    Some(Event::Message(message)) => Some(Box::new(message)),
+                    _ => None,
+                })
+            }
+            .await
+            .unwrap_or_else(|error| {
+                log::debug!("Reply preview unavailable: {error:#}");
+                None
+            });
+            post(
+                outbox,
+                Update::ReplyLoaded {
+                    user,
+                    room: id,
+                    event,
+                    message,
+                },
+            );
         }
         Command::MuteRoom { room, muted } => {
             let user = client
