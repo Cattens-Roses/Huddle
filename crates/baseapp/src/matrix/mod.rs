@@ -3477,6 +3477,27 @@ fn day(ms: i64) -> Option<NaiveDate> {
     local(ms).map(|time| time.date_naive())
 }
 
+fn message_metadata(theme: ui::Theme) -> Div {
+    let size = theme.text(Text::Small).max(px(12.));
+    div()
+        .text_size(size)
+        .line_height(size + px(4.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(
+            theme
+                .muted_foreground
+                .blend(theme.foreground.opacity(0.2))
+                .opacity(1.),
+        )
+        // Keep small glyphs legible over wallpaper without changing the chat surface.
+        .when(theme.transparent, |label| {
+            label
+                .px_1()
+                .rounded(px(3.))
+                .bg(theme.background.opacity(0.9))
+        })
+}
+
 fn stamp(ms: i64) -> String {
     let Some(time) = local(ms) else {
         return String::new();
@@ -5615,12 +5636,9 @@ impl MatrixClient {
                     }))
             });
 
-        let edited = message.edited.then(|| {
-            div()
-                .text_size(px(10.))
-                .text_color(theme.muted_foreground)
-                .child("(edited)")
-        });
+        let edited = message
+            .edited
+            .then(|| message_metadata(theme).child("(edited)"));
 
         let content = div()
             .flex()
@@ -5645,15 +5663,10 @@ impl MatrixClient {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(message.sender_name.clone()),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(theme.muted_foreground)
-                                .child(match pending {
-                                    true => "Sending…".to_owned(),
-                                    false => stamp(message.timestamp),
-                                }),
-                        ),
+                        .child(message_metadata(theme).child(match pending {
+                            true => "Sending…".to_owned(),
+                            false => stamp(message.timestamp),
+                        })),
                 )
             })
             .child(body)
@@ -5687,12 +5700,12 @@ impl MatrixClient {
                             .w(AVATAR)
                             .flex_none()
                             .pt(px(3.))
-                            .text_size(px(10.))
-                            .text_color(theme.muted_foreground.opacity(0.))
-                            .group_hover("message", |style| {
-                                style.text_color(theme.muted_foreground)
-                            })
-                            .child(clock(message.timestamp)),
+                            .child(
+                                message_metadata(theme)
+                                    .opacity(0.)
+                                    .group_hover("message", |style| style.opacity(1.))
+                                    .child(clock(message.timestamp)),
+                            ),
                     )
                 },
                 |row| {
@@ -5729,13 +5742,7 @@ impl MatrixClient {
                         .px_4()
                         .mt_4()
                         .child(div().flex_1().h(px(1.)).bg(theme.border))
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.muted_foreground)
-                                .child(day_label(message.timestamp)),
-                        )
+                        .child(message_metadata(theme).child(day_label(message.timestamp)))
                         .child(div().flex_1().h(px(1.)).bg(theme.border)),
                 )
             })
