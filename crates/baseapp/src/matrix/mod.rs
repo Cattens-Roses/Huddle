@@ -1,4 +1,5 @@
 mod backend;
+mod composer_shortcuts;
 mod download_ui;
 mod media_ui;
 mod media_zoom;
@@ -7490,7 +7491,7 @@ impl MatrixClient {
             .pb_5()
             .capture_key_down(
                 cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
-                    this.mention_key(spot, event, window, cx);
+                    this.composer_key(spot, event, window, cx);
                 }),
             )
             .children(self.render_mentions(spot, window, cx))
@@ -8956,6 +8957,70 @@ mod tests {
             reactions: Vec::new(),
             mentioned: false,
         }
+    }
+
+    #[test]
+    fn last_editable_message_skips_other_senders_pending_and_non_text_messages() {
+        let own = message("$own", "Edit me");
+        let mut other = message("$other", "Someone else");
+        other.sender = owned_user_id!("@other:b.c");
+        let mut pending = message("$pending", "Still sending");
+        pending.id = None;
+        let mut attachment = message("$file", "file.zip");
+        attachment.kind = MessageKind::Attachment;
+        let timeline = Timeline {
+            messages: vec![own, other, pending, attachment],
+            ..Default::default()
+        };
+        assert_eq!(
+            timeline
+                .last_editable_message(&owned_user_id!("@a:b.c"), None)
+                .unwrap()
+                .body,
+            "Edit me"
+        );
+        assert!(
+            timeline
+                .last_editable_message(&owned_user_id!("@nobody:b.c"), None)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn last_editable_message_stays_in_the_current_thread_and_can_edit_its_root() {
+        let root = message("$root", "Root");
+        let mut timeline = Timeline {
+            messages: vec![root, message("$main", "Main chat")],
+            ..Default::default()
+        };
+        let user = owned_user_id!("@a:b.c");
+        let root = owned_event_id!("$root");
+        assert_eq!(
+            timeline
+                .last_editable_message(&user, Some(&root))
+                .unwrap()
+                .body,
+            "Root"
+        );
+        timeline
+            .threads
+            .insert(root.clone(), vec![message("$reply", "Thread reply")]);
+        assert_eq!(
+            timeline
+                .last_editable_message(&user, Some(&root))
+                .unwrap()
+                .body,
+            "Thread reply"
+        );
+        assert_eq!(
+            timeline.last_editable_message(&user, None).unwrap().body,
+            "Main chat"
+        );
+        assert!(
+            timeline
+                .last_editable_message(&user, Some(&owned_event_id!("$missing")))
+                .is_none()
+        );
     }
 
     #[test]
