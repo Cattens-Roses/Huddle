@@ -2266,7 +2266,7 @@ async fn summaries(client: &Client) -> Vec<RoomSummary> {
             can_edit_name: permissions.name,
             can_edit_topic: permissions.topic,
             topic: room.topic().filter(|topic| !topic.trim().is_empty()),
-            avatar: room.avatar_url(),
+            avatar: summary_avatar(&room, kind, client.user_id()).await,
             kind,
             invite: state == RoomState::Invited,
             encrypted: room.encryption_state().is_encrypted(),
@@ -2279,6 +2279,29 @@ async fn summaries(client: &Client) -> Vec<RoomSummary> {
     }
     rooms.sort_by_key(|room| room.name.to_lowercase());
     rooms
+}
+
+async fn summary_avatar(room: &Room, kind: RoomKind, own: Option<&UserId>) -> Option<OwnedMxcUri> {
+    if let Some(avatar) = room.avatar_url() {
+        return Some(avatar);
+    }
+    if kind != RoomKind::Direct || room.active_members_count() > 2 {
+        return None;
+    }
+    let heroes = room.heroes().await;
+    if let Some(avatar) = heroes
+        .iter()
+        .filter(|hero| Some(hero.user_id.as_ref()) != own)
+        .find_map(|hero| hero.avatar_url.clone())
+    {
+        return Some(avatar);
+    }
+    // Read cached membership only: rendering the room list must not sync every DM.
+    let members = room.members_no_sync(RoomMemberships::ACTIVE).await.ok()?;
+    members
+        .iter()
+        .filter(|member| Some(member.user_id()) != own)
+        .find_map(|member| member.avatar_url().map(ToOwned::to_owned))
 }
 
 async fn set_room_muted(client: &Client, id: &OwnedRoomId, muted: bool) -> Result<()> {

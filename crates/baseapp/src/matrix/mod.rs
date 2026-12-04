@@ -4677,7 +4677,7 @@ impl MatrixClient {
         let unread = room.unread > 0;
         let id = room.id.clone();
         let leading = match room.kind {
-            RoomKind::Direct => {
+            _ if room.kind == RoomKind::Direct || room.avatar.is_some() => {
                 self.face(room.id.as_str(), &room.name, room.avatar.as_ref(), px(26.))
             }
             _ => div()
