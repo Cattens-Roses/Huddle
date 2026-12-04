@@ -34,7 +34,8 @@ jobs:
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
           - name: macOS Apple Silicon
-            os: macos-15
+            # Cross-compile on Intel to avoid the constrained hosted ARM runner pool.
+            os: macos-15-intel
             target: aarch64-apple-darwin
           - name: Windows x64
             os: windows-latest
