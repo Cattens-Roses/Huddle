@@ -957,6 +957,23 @@ impl MatrixClient {
                     .on_click(move |_, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(user.clone()))
                     }),
+            )
+            .child(
+                div()
+                    .mt_2()
+                    .text_size(cx.theme().text(Text::Small))
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Your access token grants access to your account. Keep it private."),
+            )
+            .child(
+                Button::new("profile-copy-access-token")
+                    .ghost()
+                    .label("Copy access token")
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.command(Command::CopyAccessToken {
+                            ticket: this.profile.ticket,
+                        });
+                    })),
             );
         Modal::new("dialog-profile", "Edit profile")
             .w(px(560.))

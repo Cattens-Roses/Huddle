@@ -213,6 +213,9 @@ pub enum Answer {
 }
 
 pub enum Command {
+    CopyAccessToken {
+        ticket: u64,
+    },
     Download {
         ticket: u64,
         media: Picture,
@@ -356,6 +359,11 @@ pub enum Command {
 }
 
 pub enum Update {
+    AccessToken {
+        user: OwnedUserId,
+        ticket: u64,
+        token: Option<String>,
+    },
     Download {
         ticket: u64,
         progress: crate::downloads::Progress,
@@ -1359,6 +1367,20 @@ async fn handle(
                 .map(|_| muted)
                 .map_err(|error| error.to_string());
             post(outbox, Update::RoomMuted { user, room, result });
+        }
+        Command::CopyAccessToken { ticket } => {
+            let user = client
+                .user_id()
+                .ok_or_else(|| anyhow!("not signed in"))?
+                .to_owned();
+            post(
+                outbox,
+                Update::AccessToken {
+                    user,
+                    ticket,
+                    token: client.access_token(),
+                },
+            );
         }
         Command::LoadProfile { room, ticket } => {
             let user = client

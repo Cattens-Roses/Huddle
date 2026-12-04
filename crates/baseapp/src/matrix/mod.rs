@@ -753,6 +753,21 @@ impl MatrixClient {
             return;
         }
         match update {
+            Update::AccessToken { user, ticket, token } => {
+                if self.phase != Phase::SignedIn
+                    || self.dialog != Some(Dialog::Profile)
+                    || ticket != self.profile.ticket
+                    || !self.me.as_ref().is_some_and(|me| me.id == user)
+                {
+                    return;
+                }
+                if let Some(token) = token.filter(|token| !token.is_empty()) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(token));
+                    self.notify("Access token copied.", false, cx);
+                } else {
+                    self.notify("No access token is available for this session.", true, cx);
+                }
+            }
             Update::ProfileDetails {
                 user,
                 ticket,
