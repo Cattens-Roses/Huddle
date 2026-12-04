@@ -1,5 +1,5 @@
 use matrix_sdk::ruma::{
-    matrix_uri::MatrixId, MatrixToUri, MatrixUri, OwnedRoomOrAliasId, OwnedServerName, OwnedUserId,
+    MatrixToUri, MatrixUri, OwnedRoomOrAliasId, OwnedServerName, OwnedUserId, matrix_uri::MatrixId,
 };
 
 #[derive(Clone, Debug)]
