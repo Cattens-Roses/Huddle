@@ -25,6 +25,8 @@ mod notifications;
 mod updater;
 
 use notifications::NotificationPreferences;
+mod deep_link;
+mod instance;
 mod presence;
 
 use matrix::PhotoSize;
@@ -1792,94 +1794,120 @@ fn bind_input_keys(cx: &mut App) {
 
 fn main() {
     env_logger::init();
+    let urls = std::env::args()
+        .skip(1)
+        .filter(|url| deep_link::parse(url).is_ok())
+        .take(8)
+        .collect();
+    let instance = match instance::start(urls) {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return,
+        Err(error) => {
+            log::error!("Could not open Huddle: {error:#}");
+            return;
+        }
+    };
+    let (_instance_guard, sender, mut incoming) = instance.split();
     i18n::set(i18n::resolve("en"));
     let prefs = Preferences::load();
     icons::set(prefs.icon_pack);
 
-    gpui_platform::application()
-        .with_assets(icons::Assets)
-        .run(move |cx: &mut App| {
-            let look = Look {
-                kind: prefs.theme,
-                rounding: prefs.rounding,
-                font: prefs.font_size,
-                transparent: prefs.transparent,
-                transparency: prefs.transparency,
-                blur: prefs.blur,
-                blur_window: prefs.blur_window,
-                tint: prefs.ambient.then(|| prefs.ambient_style.colors().0),
-                tint_secondary: prefs.ambient.then(|| prefs.ambient_style.colors().1),
-            };
-            Theme::init(look, &ThemeOverrides::default(), cx);
-            ui::motion::apply(prefs.stillness, prefs.pace, cx);
-            bind_input_keys(cx);
-            cx.set_app_identity("app.huddle.desktop", "Huddle");
-            let bounds = WindowBounds::Windowed(Bounds::centered(None, FIRST_SIZE, cx));
-            let window = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(bounds),
-                        window_background: ui::backdrop(prefs.blur_window, prefs.transparent),
-                        titlebar: Some(TitlebarOptions {
-                            title: Some("Huddle".into()),
-                            appears_transparent: true,
-                            ..Default::default()
-                        }),
-                        app_owns_titlebar_drag: true,
-                        window_min_size: Some(gpui::size(px(480.), px(400.))),
-                        app_id: Some("huddle".into()),
+    let application = gpui_platform::application().with_assets(icons::Assets);
+    application.on_open_urls(move |urls| {
+        sender.unbounded_send(urls).ok();
+    });
+    application.run(move |cx: &mut App| {
+        let look = Look {
+            kind: prefs.theme,
+            rounding: prefs.rounding,
+            font: prefs.font_size,
+            transparent: prefs.transparent,
+            transparency: prefs.transparency,
+            blur: prefs.blur,
+            blur_window: prefs.blur_window,
+            tint: prefs.ambient.then(|| prefs.ambient_style.colors().0),
+            tint_secondary: prefs.ambient.then(|| prefs.ambient_style.colors().1),
+        };
+        Theme::init(look, &ThemeOverrides::default(), cx);
+        ui::motion::apply(prefs.stillness, prefs.pace, cx);
+        bind_input_keys(cx);
+        cx.set_app_identity("app.huddle.desktop", "Huddle");
+        let bounds = WindowBounds::Windowed(Bounds::centered(None, FIRST_SIZE, cx));
+        let window = cx
+            .open_window(
+                WindowOptions {
+                    window_bounds: Some(bounds),
+                    window_background: ui::backdrop(prefs.blur_window, prefs.transparent),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Huddle".into()),
+                        appears_transparent: true,
                         ..Default::default()
-                    },
-                    {
-                        move |window, cx| {
-                            window.on_window_should_close(cx, presence::allow_close);
-                            window.set_rem_size(cx.theme().font_size);
-                            let view = cx.new(|cx| Huddle::new(prefs, cx));
-                            view.update(cx, |this, cx| {
-                                this.appearance_observer = Some(cx.observe_window_appearance(
-                                    window,
-                                    |this, window, cx| {
-                                        let reported = ThemeKind::reported(cx);
-                                        let changed = ThemeKind::assumed() != Some(reported);
-                                        if changed {
-                                            ThemeKind::assume(reported);
-                                        }
-                                        if this.theme == ThemeKind::System && changed {
-                                            Theme::fade(
-                                                this.look(),
-                                                &ThemeOverrides::default(),
-                                                cx,
-                                            );
-                                        }
-                                        window.set_background_appearance(ui::backdrop(
-                                            this.blur_window,
-                                            this.transparent,
-                                        ));
-                                    },
-                                ));
-                                this.matrix.update(cx, |client, _| {
-                                    client.set_focused(window.is_window_active());
-                                });
-                                this.activation_observer = Some(cx.observe_window_activation(
-                                    window,
-                                    |this, window, cx| {
-                                        let focused =
-                                            window.is_window_active() && this.page == Page::Home;
-                                        this.matrix.update(cx, |client, cx| {
-                                            client.set_focused(focused);
-                                            if focused {
-                                                client.dismiss_alert(cx);
-                                            }
-                                        });
-                                    },
-                                ));
+                    }),
+                    app_owns_titlebar_drag: true,
+                    window_min_size: Some(gpui::size(px(480.), px(400.))),
+                    app_id: Some("huddle".into()),
+                    ..Default::default()
+                },
+                {
+                    move |window, cx| {
+                        window.on_window_should_close(cx, presence::allow_close);
+                        window.set_rem_size(cx.theme().font_size);
+                        let view = cx.new(|cx| Huddle::new(prefs, cx));
+                        view.update(cx, |this, cx| {
+                            this.appearance_observer =
+                                Some(cx.observe_window_appearance(window, |this, window, cx| {
+                                    let reported = ThemeKind::reported(cx);
+                                    let changed = ThemeKind::assumed() != Some(reported);
+                                    if changed {
+                                        ThemeKind::assume(reported);
+                                    }
+                                    if this.theme == ThemeKind::System && changed {
+                                        Theme::fade(this.look(), &ThemeOverrides::default(), cx);
+                                    }
+                                    window.set_background_appearance(ui::backdrop(
+                                        this.blur_window,
+                                        this.transparent,
+                                    ));
+                                }));
+                            this.matrix.update(cx, |client, _| {
+                                client.set_focused(window.is_window_active());
                             });
-                            view
-                        }
-                    },
-                )
-                .expect("failed to open window");
-            presence::install(window, cx);
-            cx.activate(true);
-        });
+                            this.activation_observer =
+                                Some(cx.observe_window_activation(window, |this, window, cx| {
+                                    let focused =
+                                        window.is_window_active() && this.page == Page::Home;
+                                    this.matrix.update(cx, |client, cx| {
+                                        client.set_focused(focused);
+                                        if focused {
+                                            client.dismiss_alert(cx);
+                                        }
+                                    });
+                                }));
+                        });
+                        view
+                    }
+                },
+            )
+            .expect("failed to open window");
+        presence::install(window, cx);
+        cx.spawn(async move |cx| {
+            use futures::StreamExt as _;
+            while let Some(urls) = incoming.next().await {
+                window
+                    .update(cx, |app, window, cx| {
+                        app.page = Page::Home;
+                        app.set_in_tray(false, window, cx);
+                        presence::reveal(window);
+                        app.matrix.update(cx, |client, cx| {
+                            for url in urls {
+                                client.open_matrix_link(&url, window, cx);
+                            }
+                        });
+                    })
+                    .ok();
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
 }

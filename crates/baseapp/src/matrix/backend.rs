@@ -1815,8 +1815,16 @@ async fn handle(
             );
         }
         Command::Join(address) => {
-            let address = room_address(client, &address)?;
-            let room = client.join_room_by_id_or_alias(&address, &[]).await?;
+            let (address, via) =
+                if address.starts_with("matrix:") || address.starts_with("https://matrix.to/") {
+                    match crate::deep_link::parse(&address).map_err(|error| anyhow!(error))? {
+                        crate::deep_link::Target::Room { address, via } => (address, via),
+                        _ => return Err(anyhow!("This link does not point to a room.")),
+                    }
+                } else {
+                    (room_address(client, &address)?, Vec::new())
+                };
+            let room = client.join_room_by_id_or_alias(&address, &via).await?;
             opened(client, outbox, room.room_id().to_owned()).await;
         }
         Command::Create(name) => {

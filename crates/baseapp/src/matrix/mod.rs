@@ -429,6 +429,8 @@ enum Line {
 pub struct MatrixClient {
     commands: UnboundedSender<Command>,
     phase: Phase,
+    pending_matrix_link: Option<String>,
+    rooms_ready: bool,
     sign_in_error: Option<SharedString>,
     choosing_server: bool,
     signing_up: bool,
@@ -566,6 +568,8 @@ impl MatrixClient {
         let client = Self {
             commands,
             phase: Phase::Starting,
+            pending_matrix_link: None,
+            rooms_ready: false,
             sign_in_error: None,
             choosing_server: false,
             signing_up: false,
@@ -941,6 +945,7 @@ impl MatrixClient {
                 self.rail_groups = rail_groups::Layout::default();
                 self.rail_hover = None;
                 self.rooms.clear();
+                self.rooms_ready = false;
                 self.mute_pending.clear();
                 self.mute_overrides.clear();
                 self.timelines.clear();
@@ -1148,6 +1153,7 @@ impl MatrixClient {
                 }
             }
             Update::Rooms(mut rooms) => {
+                self.rooms_ready = true;
                 self.mute_overrides.retain(|id, desired| {
                     if let Some(room) = rooms.iter_mut().find(|room| &room.id == id) {
                         if room.muted == *desired {
@@ -2725,6 +2731,11 @@ impl MatrixClient {
     }
 
     fn follow(&mut self, target: &str, cx: &mut Context<Self>) {
+        if crate::deep_link::parse(target).is_ok() {
+            self.pending_matrix_link = Some(target.to_owned());
+            cx.notify();
+            return;
+        }
         let address = target
             .strip_prefix("https://matrix.to/#/")
             .map(|rest| rest.split('?').next().unwrap_or(rest));
@@ -2740,6 +2751,46 @@ impl MatrixClient {
             }
             _ => cx.open_url(target),
         }
+    }
+
+    pub fn open_matrix_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let target = match crate::deep_link::parse(url) {
+            Ok(target) => target,
+            Err(error) => {
+                self.notify(error, true, cx);
+                return;
+            }
+        };
+        if self.phase != Phase::SignedIn || !self.rooms_ready {
+            self.pending_matrix_link = Some(url.to_owned());
+            if self.phase == Phase::SignedOut {
+                self.notify("Sign in to open this Matrix link.", false, cx);
+            }
+            return;
+        }
+        match target {
+            crate::deep_link::Target::Room { address, .. } => {
+                if self
+                    .rooms
+                    .iter()
+                    .any(|room| room.id.as_str() == address.as_str() && !room.invite)
+                {
+                    if let Ok(id) = address.as_str().parse::<OwnedRoomId>() {
+                        self.reveal(id, Some(window), cx);
+                    }
+                    return;
+                }
+                self.show_dialog(Dialog::Join, window, cx);
+                self.field
+                    .update(cx, |field, cx| field.set_text(url.to_owned(), cx));
+            }
+            crate::deep_link::Target::User(user) => {
+                self.show_dialog(Dialog::Talk, window, cx);
+                self.field
+                    .update(cx, |field, cx| field.set_text(user.to_string(), cx));
+            }
+        }
+        cx.notify();
     }
 
     fn on_select(&self, cx: &Context<Self>) -> rich::OnSelect {
@@ -8585,6 +8636,11 @@ impl MatrixClient {
 
 impl Render for MatrixClient {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.phase == Phase::SignedIn && self.rooms_ready {
+            if let Some(url) = self.pending_matrix_link.take() {
+                self.open_matrix_link(&url, window, cx);
+            }
+        }
         if !window.is_window_active() {
             self.selection.finish();
         }

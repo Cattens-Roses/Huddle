@@ -197,7 +197,7 @@ fn release_working_set() {
     }
 }
 
-fn reveal(window: &mut Window) {
+pub(crate) fn reveal(window: &mut Window) {
     place(window, true);
     window.activate_window();
 }

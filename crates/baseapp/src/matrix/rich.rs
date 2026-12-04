@@ -113,14 +113,20 @@ impl Line {
     }
 }
 
-/// Finds bare web addresses so they can be clicked.
+/// Finds web and Matrix addresses so they can be clicked.
 fn urls(text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     let mut at = 0;
-    while let Some(offset) = text[at..].find("http") {
+    while let Some(offset) = [text[at..].find("http"), text[at..].find("matrix:")]
+        .into_iter()
+        .flatten()
+        .min()
+    {
         let start = at + offset;
         let rest = &text[start..];
-        if !(rest.starts_with("https://") || rest.starts_with("http://"))
+        if !(rest.starts_with("https://")
+            || rest.starts_with("http://")
+            || rest.starts_with("matrix:"))
             || text[..start]
                 .chars()
                 .next_back()
@@ -133,7 +139,9 @@ fn urls(text: &str) -> Vec<Range<usize>> {
         while end > start && text[..end].ends_with(['.', ',', ')', '!', '?', ':', ';', '"', '\'']) {
             end -= 1;
         }
-        if end > start + "https://".len() {
+        if end > start + "matrix:".len()
+            && (!rest.starts_with("matrix:") || crate::deep_link::parse(&text[start..end]).is_ok())
+        {
             found.push(start..end);
         }
         at = end.max(start + 4);

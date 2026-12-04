@@ -143,7 +143,7 @@ parts:
         fi
       done
       # Snap desktop Exec must be the app name, not an absolute path.
-      sed -i 's|^Exec=.*|Exec=huddle|' "$CRAFT_PART_INSTALL/usr/share/applications/huddle.desktop"
+      sed -i 's|^Exec=.*|Exec=huddle %U|' "$CRAFT_PART_INSTALL/usr/share/applications/huddle.desktop"
       sed -i 's|^Icon=.*|Icon=huddle|' "$CRAFT_PART_INSTALL/usr/share/applications/huddle.desktop"
     override-prime: |
       craftctl default

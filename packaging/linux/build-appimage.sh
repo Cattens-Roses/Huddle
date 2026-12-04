@@ -31,7 +31,7 @@ install -m 644 assets/linux/huddle.svg "$appdir/huddle.svg"
 install -m 644 assets/linux/huddle.svg "$appdir/usr/share/icons/hicolor/scalable/apps/huddle.svg"
 printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/huddle" "$@"' > "$appdir/AppRun"
 chmod +x "$appdir/AppRun"
-sed -i 's/^Exec=.*/Exec=huddle/' "$appdir/huddle.desktop"
+sed -i 's/^Exec=.*/Exec=huddle %U/' "$appdir/huddle.desktop"
 sed -i 's/^Icon=.*/Icon=huddle/' "$appdir/huddle.desktop"
 
 if [[ ! -x "$tools/appimagetool-x86_64.AppImage" ]]; then

@@ -26,6 +26,7 @@ fn words(text: &str) -> Vec<(Range<usize>, &str)> {
             || token.starts_with('#')
             || token.starts_with('/')
             || token.starts_with("www.")
+            || token.starts_with("matrix:")
             || token.contains("matrix.to/");
         if token.bytes().filter(|byte| *byte == b'`').count() % 2 == 1 {
             code = !code;
