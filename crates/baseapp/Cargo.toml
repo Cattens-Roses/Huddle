@@ -13,25 +13,25 @@ profiler = ["gpui/profiler"]
 
 [dependencies]
 anyhow.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
 dirs = "6"
 env_logger.workspace = true
 futures.workspace = true
 matrix-sdk.workspace = true
-matrix-sdk-crypto = "0.19"
-tempfile = "3"
+matrix-sdk-crypto = "0.19.1"
+tempfile = "3.27.0"
 ruma.workspace = true
-rumpeg = "0.1.4"
+rumpeg = "0.1.5"
 rodio = { version = "0.19", features = ["symphonia-aac", "symphonia-isomp4"] }
 ogg = "0.8"
-matroska-demuxer = "0.8"
+matroska-demuxer = "0.8.1"
 symphonia = { version = "0.5.5", default-features = false, features = ["aac", "isomp4"] }
 serde.workspace = true
-serde_json = "1"
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "rustls", "json"] }
+serde_json = "1.0.154"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "rustls", "json"] }
 tokio.workspace = true
 log.workspace = true
-mime = "0.3"
+mime = "0.3.18"
 gpui.workspace = true
 gpui_platform.workspace = true
 image = { workspace = true, features = ["bmp"] }
@@ -39,15 +39,15 @@ i18n.workspace = true
 icons.workspace = true
 ui.workspace = true
 unicode-segmentation.workspace = true
-raw-window-handle = "0.6"
+raw-window-handle = "0.6.2"
 tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"] }
 windows-sys = { workspace = true, features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }
-tao = "0.37"
-wry = "0.57"
+tao = "0.37.3"
+wry = "0.57.4"
 
 [target.'cfg(windows)'.dependencies]
-hex = "0.4"
-sha2 = "0.10"
+hex = "0.4.3"
+sha2 = "0.10.9"
 
 [build-dependencies]
-embed-resource = "3.0.11"
+embed-resource = "3.0.12"
