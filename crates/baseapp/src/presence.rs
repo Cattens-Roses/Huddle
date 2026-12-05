@@ -119,9 +119,7 @@ pub fn announce(
     title: &str,
     body: &str,
     room: &str,
-    attention: bool,
-    provider: crate::notifications::Provider,
-    popup_sound: bool,
+    preferences: crate::notifications::NotificationPreferences,
 ) {
     let retired = alerts(cx).and_then(|alerts| {
         if !alerts.tags.iter().any(|tag| tag == room) {
@@ -134,10 +132,14 @@ pub fn announce(
     if let Some(tag) = retired {
         cx.dismiss_system_notification(&tag);
     }
-    let custom = provider == crate::notifications::Provider::Custom
+    let custom = preferences.provider == crate::notifications::Provider::Custom
         && crate::notification_popup::show(title, body, room, cx);
-    if custom && popup_sound {
-        crate::notification_sound::play();
+    if custom && preferences.popup_sound {
+        crate::notification_sound::play(
+            preferences.sound,
+            preferences.sound_volume,
+            preferences.sound_interval,
+        );
     }
     if !custom {
         cx.show_system_notification(SystemNotification {
@@ -147,7 +149,7 @@ pub fn announce(
             actions: Vec::new(),
         });
     }
-    if !attention {
+    if !preferences.attention {
         return;
     }
     let Some(window) = cx.try_global::<Seat>().map(|seat| seat.window) else {

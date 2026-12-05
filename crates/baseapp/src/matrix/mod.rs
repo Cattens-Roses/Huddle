@@ -1280,15 +1280,7 @@ impl MatrixClient {
             Update::Live { room, event, muted } => {
                 let tag = room.to_string();
                 if let Some((title, body)) = self.live(room, event).filter(|_| !muted) {
-                    crate::presence::announce(
-                        cx,
-                        &title,
-                        &body,
-                        &tag,
-                        self.notifications.attention,
-                        self.notifications.provider,
-                        self.notifications.popup_sound,
-                    );
+                    crate::presence::announce(cx, &title, &body, &tag, self.notifications);
                 }
             }
             Update::Sent { room, local, event } => self.sent(room, local, event),
@@ -1406,9 +1398,7 @@ impl MatrixClient {
                         "Incoming call",
                         &name,
                         room.as_str(),
-                        self.notifications.attention,
-                        self.notifications.provider,
-                        self.notifications.popup_sound,
+                        self.notifications,
                     );
                 }
                 self.line = Some(Line::Ringing { room, event, name });

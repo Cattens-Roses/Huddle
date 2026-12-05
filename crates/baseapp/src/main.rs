@@ -178,6 +178,8 @@ struct Huddle {
     scrollbar: Entity<Scrollbar>,
     notifications: NotificationPreferences,
     notifications_scrollbar: Entity<Scrollbar>,
+    notification_volume: ScrubberState,
+    notification_interval: ScrubberState,
     appearance_observer: Option<gpui::Subscription>,
     activation_observer: Option<gpui::Subscription>,
     matrix: Entity<matrix::MatrixClient>,
@@ -301,7 +303,9 @@ impl Preferences {
                 "photo_size" => prefs.photo_size = PhotoSize::from_id(value),
                 "hide_media" => prefs.hide_media = value.parse().unwrap_or(prefs.hide_media),
                 "notifications" => {
-                    prefs.notifications = serde_json::from_str(value).unwrap_or(prefs.notifications)
+                    prefs.notifications = serde_json::from_str::<NotificationPreferences>(value)
+                        .unwrap_or(prefs.notifications)
+                        .normalized()
                 }
                 "auto_update" => prefs.auto_update = value.parse().unwrap_or(prefs.auto_update),
                 "download_updates" => {
@@ -402,6 +406,9 @@ mod notification_preferences_tests {
             notifications: NotificationPreferences {
                 provider: notifications::Provider::Custom,
                 popup_sound: false,
+                sound: notifications::Sound::Warm,
+                sound_volume: 73,
+                sound_interval: 4,
                 enabled: false,
                 direct_messages: true,
                 room_messages: false,
@@ -498,6 +505,8 @@ impl Huddle {
             notifications: prefs.notifications,
             notifications_scrollbar: cx
                 .new(|_| Scrollbar::new(ScrollHandle::new()).watching(owner)),
+            notification_volume: ScrubberState::new("notification-volume"),
+            notification_interval: ScrubberState::new("notification-interval"),
             appearance_observer: None,
             activation_observer: None,
             in_tray: false,
@@ -913,6 +922,162 @@ impl Huddle {
         self.row(title, detail, control, cx).into_any_element()
     }
 
+    fn remember_notifications(&mut self, cx: &mut Context<Self>) {
+        let prefs = self.notifications;
+        self.matrix
+            .update(cx, |matrix, cx| matrix.set_notifications(prefs, cx));
+        self.save();
+        cx.notify();
+    }
+
+    fn notification_sound_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = *cx.theme();
+        if self.notifications.provider == notifications::Provider::System {
+            return self.settings_card("Sounds", vec![div().text_color(theme.muted_foreground)
+                .child("System notification sounds are controlled by your operating system. Choose Huddle popups to customize sounds here.").into_any_element()], cx).into_any_element();
+        }
+        let sound = Picker::new(
+            "notification-sound",
+            &self.popovers,
+            self.notifications.sound.label(),
+        )
+        .width(Picker::NARROW)
+        .items(notifications::Sound::ALL.into_iter().map(|sound| {
+            MenuItem::new(sound.id(), sound.label())
+                .selected(sound == self.notifications.sound)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.notifications.sound = sound;
+                    this.remember_notifications(cx);
+                }))
+        }))
+        .into_any_element();
+        let volume = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .w(px(250.))
+            .child(
+                Button::new("notification-volume-down")
+                    .ghost()
+                    .small()
+                    .label("−")
+                    .disabled(self.notifications.sound_volume == 0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.notifications.sound_volume =
+                            this.notifications.sound_volume.saturating_sub(5);
+                        this.remember_notifications(cx);
+                    })),
+            )
+            .child(
+                div().flex_1().min_w_0().child(
+                    Scrubber::new(
+                        &self.notification_volume,
+                        self.notifications.sound_volume as f32 / 100.,
+                    )
+                    .colors(theme.progress_bar, theme.muted, theme.foreground)
+                    .on_move(cx.listener(|this, fraction: &f32, _, cx| {
+                        this.notifications.sound_volume = (fraction * 100.).round() as u8;
+                        let prefs = this.notifications;
+                        this.matrix
+                            .update(cx, |matrix, cx| matrix.set_notifications(prefs, cx));
+                        cx.notify();
+                    }))
+                    .on_release(cx.listener(|this, _, _, _| this.save())),
+                ),
+            )
+            .child(
+                Button::new("notification-volume-up")
+                    .ghost()
+                    .small()
+                    .label("+")
+                    .disabled(self.notifications.sound_volume >= 100)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.notifications.sound_volume =
+                            this.notifications.sound_volume.saturating_add(5).min(100);
+                        this.remember_notifications(cx);
+                    })),
+            )
+            .child(
+                div()
+                    .w(px(40.))
+                    .text_right()
+                    .text_color(theme.foreground)
+                    .child(format!("{}%", self.notifications.sound_volume)),
+            )
+            .into_any_element();
+        let interval = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .w(px(250.))
+            .child(
+                div().flex_1().child(
+                    Scrubber::new(
+                        &self.notification_interval,
+                        self.notifications.sound_interval as f32 / 10.,
+                    )
+                    .colors(theme.progress_bar, theme.muted, theme.foreground)
+                    .on_move(cx.listener(|this, fraction: &f32, _, cx| {
+                        this.notifications.sound_interval = (fraction * 10.).round() as u8;
+                        let prefs = this.notifications;
+                        this.matrix
+                            .update(cx, |matrix, cx| matrix.set_notifications(prefs, cx));
+                        cx.notify();
+                    }))
+                    .on_release(cx.listener(|this, _, _, _| this.save())),
+                ),
+            )
+            .child(
+                div()
+                    .w(px(40.))
+                    .text_right()
+                    .text_color(theme.foreground)
+                    .child(if self.notifications.sound_interval == 0 {
+                        "Off".into()
+                    } else {
+                        format!("{} s", self.notifications.sound_interval)
+                    }),
+            )
+            .into_any_element();
+        self.settings_card(
+            "Sounds",
+            vec![
+                self.notification_row(
+                    "notifications-popup-sound",
+                    "Popup sound",
+                    "Play a sound with Huddle notifications",
+                    |p| &mut p.popup_sound,
+                    cx,
+                ),
+                self.row("Sound", "Choose a notification tone", sound, cx)
+                    .into_any_element(),
+                self.row("Volume", "0% mutes notification sounds", volume, cx)
+                    .into_any_element(),
+                self.row(
+                    "Minimum interval",
+                    "Avoid repeated sounds when several messages arrive",
+                    interval,
+                    cx,
+                )
+                .into_any_element(),
+                Button::new("preview-notification-sound")
+                    .secondary()
+                    .icon("icons/play-filled.svg")
+                    .label("Preview sound")
+                    .disabled(self.notifications.sound_volume == 0)
+                    .on_click(cx.listener(|this, _, _, _| {
+                        notification_sound::preview(
+                            this.notifications.sound,
+                            this.notifications.sound_volume,
+                        )
+                    }))
+                    .into_any_element(),
+            ],
+            cx,
+        )
+        .into_any_element()
+    }
+
     fn notification_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = *cx.theme();
         let provider = Picker::new(
@@ -934,7 +1099,8 @@ impl Huddle {
                 }))
         }))
         .into_any_element();
-        let delivery = vec![
+        let delivery =
+            vec![
             self.notification_row(
                 "notifications-enabled",
                 "Desktop notifications",
@@ -961,9 +1127,7 @@ impl Huddle {
                             .notifications
                             .preview("This is a test notification.".into()),
                         "huddle-notification-test",
-                        false,
-                        this.notifications.provider,
-                        this.notifications.popup_sound,
+                        NotificationPreferences { attention: false, ..this.notifications },
                     );
                 }))
                 .into_any_element(),
@@ -1007,13 +1171,6 @@ impl Huddle {
         ];
         let presentation = vec![
             self.notification_row(
-                "notifications-popup-sound",
-                "Popup sound",
-                "Play a gentle chime with Huddle popups",
-                |p| &mut p.popup_sound,
-                cx,
-            ),
-            self.notification_row(
                 "notifications-previews",
                 "Message previews",
                 "Include message text in desktop alerts",
@@ -1037,6 +1194,7 @@ impl Huddle {
                         .text_color(theme.foreground).child("Notifications"))
                     .child(div().text_color(theme.muted_foreground).child("Choose which desktop alerts you receive on this device.")))
                 .child(self.settings_card("Delivery", delivery, cx))
+                .child(self.notification_sound_settings(cx))
                 .child(self.settings_card("Notify me about", categories, cx))
                 .child(self.settings_card("Privacy & attention", presentation, cx))
                 .child(div().text_size(theme.text(ui::Text::Small)).text_color(theme.muted_foreground)
