@@ -44,11 +44,11 @@ impl Sound {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Self::Chime => "Soft chime",
-            Self::Bell => "Bell",
-            Self::Bubble => "Bubble",
-            Self::Ping => "Gentle ping",
-            Self::Warm => "Warm notes",
+            Self::Chime => "Soft message",
+            Self::Bell => "Low message",
+            Self::Bubble => "Soft pop",
+            Self::Ping => "Quiet tap",
+            Self::Warm => "Double pop",
         }
     }
     pub fn id(self) -> &'static str {

@@ -1,6 +1,7 @@
-//! Locally synthesized notification tones; audio work never blocks the UI.
+//! Bundled, softened UI samples; audio work never blocks the UI.
 use crate::notifications::Sound;
-use rodio::{OutputStream, Sink, buffer::SamplesBuffer};
+use rodio::{OutputStream, Sink, Source, buffer::SamplesBuffer};
+use std::io::Cursor;
 use std::sync::{Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
@@ -23,85 +24,21 @@ impl Gate {
         true
     }
 }
-struct Profile {
-    notes: &'static [(f32, f32)],
-    duration: f32,
-    decay: f32,
-    harmonic: f32,
-    bend: f32,
-}
-fn profile(sound: Sound) -> Profile {
-    match sound {
-        Sound::Chime => Profile {
-            notes: &[(659.25, 0.), (880., 0.12)],
-            duration: 0.65,
-            decay: 6.5,
-            harmonic: 0.12,
-            bend: 0.,
-        },
-        Sound::Bell => Profile {
-            notes: &[(1046.5, 0.)],
-            duration: 0.75,
-            decay: 5.,
-            harmonic: 0.25,
-            bend: 0.,
-        },
-        Sound::Bubble => Profile {
-            notes: &[(587.33, 0.), (783.99, 0.09)],
-            duration: 0.45,
-            decay: 9.,
-            harmonic: 0.06,
-            bend: -250.,
-        },
-        Sound::Ping => Profile {
-            notes: &[(880., 0.)],
-            duration: 0.38,
-            decay: 10.,
-            harmonic: 0.03,
-            bend: 0.,
-        },
-        Sound::Warm => Profile {
-            notes: &[(523.25, 0.), (659.25, 0.1), (783.99, 0.2)],
-            duration: 0.85,
-            decay: 6.,
-            harmonic: 0.1,
-            bend: 0.,
-        },
-    }
-}
-fn synthesize(sound: Sound) -> Vec<f32> {
-    let profile = profile(sound);
-    let mut samples: Vec<f32> = (0..(SAMPLE_RATE as f32 * profile.duration).round() as usize)
-        .map(|i| {
-            let t = i as f32 / SAMPLE_RATE as f32;
-            let release = ((profile.duration - t) / 0.12).clamp(0., 1.);
-            profile
-                .notes
-                .iter()
-                .map(|(frequency, start)| {
-                    let t = t - start;
-                    if t < 0. {
-                        return 0.;
-                    }
-                    let phase = std::f32::consts::TAU * (frequency * t + profile.bend * t * t);
-                    let attack = (t / 0.018).clamp(0., 1.);
-                    (phase.sin() + profile.harmonic * (phase * 2.).sin())
-                        * attack
-                        * (-profile.decay * t).exp()
-                        * release
-                })
-                .sum()
-        })
-        .collect();
-    let peak = samples
-        .iter()
-        .fold(0f32, |peak, sample| peak.max(sample.abs()));
-    if peak > 0. {
-        for sample in &mut samples {
-            *sample *= 0.25 / peak;
-        }
-    }
-    samples
+fn decode(sound: Sound) -> anyhow::Result<Vec<f32>> {
+    // Persisted sound IDs stay stable when the sample collection changes.
+    let bytes: &[u8] = match sound {
+        Sound::Chime => include_bytes!("../../../assets/sounds/notifications/chime.wav"),
+        Sound::Bell => include_bytes!("../../../assets/sounds/notifications/bell.wav"),
+        Sound::Bubble => include_bytes!("../../../assets/sounds/notifications/bubble.wav"),
+        Sound::Ping => include_bytes!("../../../assets/sounds/notifications/ping.wav"),
+        Sound::Warm => include_bytes!("../../../assets/sounds/notifications/warm.wav"),
+    };
+    let decoder = rodio::Decoder::new(Cursor::new(bytes))?;
+    anyhow::ensure!(
+        decoder.channels() == 1 && decoder.sample_rate() == SAMPLE_RATE,
+        "Notification sample must be mono at 48 kHz"
+    );
+    Ok(decoder.convert_samples::<f32>().collect())
 }
 fn gain(volume: u8) -> f32 {
     volume.min(100) as f32 / 100.
@@ -137,17 +74,16 @@ fn submit(sound: Sound, volume: u8) {
         match std::thread::Builder::new()
             .name("notification-sound".into())
             .spawn(move || {
-                let bank = Sound::ALL.map(synthesize);
+                let bank = Sound::ALL.map(decode);
                 while let Ok(request) = receive.recv() {
                     let result = (|| -> anyhow::Result<()> {
+                        let samples = bank[request.sound.index()]
+                            .as_ref()
+                            .map_err(|error| anyhow::anyhow!("{error:#}"))?;
                         let (_stream, handle) = OutputStream::try_default()?;
                         let sink = Sink::try_new(&handle)?;
                         sink.set_volume(gain(request.volume));
-                        sink.append(SamplesBuffer::new(
-                            1,
-                            SAMPLE_RATE,
-                            bank[request.sound.index()].clone(),
-                        ));
+                        sink.append(SamplesBuffer::new(1, SAMPLE_RATE, samples.clone()));
                         sink.sleep_until_end();
                         Ok(())
                     })();
@@ -171,18 +107,30 @@ fn submit(sound: Sound, volume: u8) {
 mod tests {
     use super::*;
     #[test]
-    fn notification_tones_have_consistent_peaks_and_smooth_short_envelopes() {
+    fn notification_samples_are_short_soft_and_distinct() {
         let mut previous = Vec::new();
         for sound in Sound::ALL {
-            let samples = synthesize(sound);
+            let samples = decode(sound).unwrap();
             assert_eq!(samples[0], 0.);
-            assert!(samples.len() < SAMPLE_RATE as usize);
+            assert!(samples.len() > SAMPLE_RATE as usize / 20);
+            assert!(samples.len() < SAMPLE_RATE as usize / 2);
+            let active: Vec<_> = samples
+                .iter()
+                .filter(|sample| sample.abs() > 0.013)
+                .collect();
+            let rms = (active.iter().map(|sample| **sample * **sample).sum::<f32>()
+                / active.len() as f32)
+                .sqrt();
+            assert!(
+                (0.07..0.11).contains(&rms),
+                "Uneven loudness for {sound:?}: {rms}"
+            );
             assert!(
                 samples
                     .iter()
-                    .all(|sample| sample.is_finite() && sample.abs() <= 0.251)
+                    .all(|sample| sample.is_finite() && sample.abs() <= 0.321)
             );
-            assert!(samples.iter().any(|sample| sample.abs() > 0.24));
+            assert!(samples.iter().any(|sample| sample.abs() > 0.15));
             assert!(
                 samples[samples.len() - 100..]
                     .iter()
