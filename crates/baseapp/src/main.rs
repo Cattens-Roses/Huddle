@@ -22,6 +22,7 @@ mod cache;
 mod downloads;
 mod matrix;
 mod notification_popup;
+mod notification_sound;
 mod notifications;
 mod updater;
 
@@ -400,6 +401,7 @@ mod notification_preferences_tests {
             photo_compress: false,
             notifications: NotificationPreferences {
                 provider: notifications::Provider::Custom,
+                popup_sound: false,
                 enabled: false,
                 direct_messages: true,
                 room_messages: false,
@@ -893,7 +895,11 @@ impl Huddle {
     ) -> gpui::AnyElement {
         let mut prefs = self.notifications;
         let control = Switch::new(id, *field(&mut prefs))
-            .disabled(!self.notifications.enabled && id != "notifications-enabled")
+            .disabled(
+                (!self.notifications.enabled && id != "notifications-enabled")
+                    || (id == "notifications-popup-sound"
+                        && self.notifications.provider != notifications::Provider::Custom),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let value = field(&mut this.notifications);
                 *value = !*value;
@@ -957,6 +963,7 @@ impl Huddle {
                         "huddle-notification-test",
                         false,
                         this.notifications.provider,
+                        this.notifications.popup_sound,
                     );
                 }))
                 .into_any_element(),
@@ -1000,6 +1007,13 @@ impl Huddle {
         ];
         let presentation = vec![
             self.notification_row(
+                "notifications-popup-sound",
+                "Popup sound",
+                "Play a gentle chime with Huddle popups",
+                |p| &mut p.popup_sound,
+                cx,
+            ),
+            self.notification_row(
                 "notifications-previews",
                 "Message previews",
                 "Include message text in desktop alerts",
@@ -1026,7 +1040,7 @@ impl Huddle {
                 .child(self.settings_card("Notify me about", categories, cx))
                 .child(self.settings_card("Privacy & attention", presentation, cx))
                 .child(div().text_size(theme.text(ui::Text::Small)).text_color(theme.muted_foreground)
-                    .child("These preferences apply to this device. The system provider follows your OS notification settings. Huddle popups appear in the top-right corner of each display; click View to open the conversation. If desktop popups aren't supported, system notifications are used.")))
+                    .child("These preferences apply to this device. Huddle popups appear on your primary display without stealing focus. On Windows they hide when you switch windows. Click a notification to open the conversation. If desktop popups aren't supported, system notifications are used.")))
             .into_any_element()
     }
 

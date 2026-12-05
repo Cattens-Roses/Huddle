@@ -38,6 +38,7 @@ pub fn open_alert(room: &str, cx: &mut App) {
     let Some(handle) = cx.try_global::<Alerts>().map(|alerts| alerts.window) else {
         return;
     };
+    cx.activate(true);
     handle
         .update(cx, |app, window, cx| {
             app.page = crate::Page::Home;
@@ -120,6 +121,7 @@ pub fn announce(
     room: &str,
     attention: bool,
     provider: crate::notifications::Provider,
+    popup_sound: bool,
 ) {
     let retired = alerts(cx).and_then(|alerts| {
         if !alerts.tags.iter().any(|tag| tag == room) {
@@ -132,9 +134,12 @@ pub fn announce(
     if let Some(tag) = retired {
         cx.dismiss_system_notification(&tag);
     }
-    if provider == crate::notifications::Provider::System
-        || !crate::notification_popup::show(title, body, room, cx)
-    {
+    let custom = provider == crate::notifications::Provider::Custom
+        && crate::notification_popup::show(title, body, room, cx);
+    if custom && popup_sound {
+        crate::notification_sound::play();
+    }
+    if !custom {
         cx.show_system_notification(SystemNotification {
             tag: SharedString::from(room.to_owned()),
             title: SharedString::from(title.to_owned()),

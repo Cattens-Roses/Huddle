@@ -1287,6 +1287,7 @@ impl MatrixClient {
                         &tag,
                         self.notifications.attention,
                         self.notifications.provider,
+                        self.notifications.popup_sound,
                     );
                 }
             }
@@ -1407,6 +1408,7 @@ impl MatrixClient {
                         room.as_str(),
                         self.notifications.attention,
                         self.notifications.provider,
+                        self.notifications.popup_sound,
                     );
                 }
                 self.line = Some(Line::Ringing { room, event, name });
@@ -1731,7 +1733,10 @@ impl MatrixClient {
         preferences: NotificationPreferences,
         cx: &mut Context<Self>,
     ) {
-        if self.notifications != preferences {
+        if self.notifications.provider != preferences.provider
+            || self.notifications.enabled != preferences.enabled
+            || self.notifications.show_preview != preferences.show_preview
+        {
             crate::presence::clear_alerts(cx);
         }
         self.notifications = preferences;
@@ -2116,6 +2121,9 @@ impl MatrixClient {
             self.picker = None;
         }
         self.room = Some(id.clone());
+        if self.focused {
+            crate::presence::dismiss(id.as_str(), cx);
+        }
         let timeline = self.timelines.entry(id.clone()).or_default();
         let loaded = timeline.loaded;
         let count = timeline.messages.len();
@@ -2153,6 +2161,9 @@ impl MatrixClient {
             .entry(root.clone())
             .or_default();
         self.thread = Some(root.clone());
+        if self.focused {
+            crate::presence::dismiss(room.as_str(), cx);
+        }
         self.picker = None;
         if matches!(self.editing, Some((_, Spot::Thread))) {
             self.editing = None;

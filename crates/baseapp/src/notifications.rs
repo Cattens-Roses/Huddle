@@ -28,6 +28,7 @@ impl Provider {
 #[serde(default)]
 pub struct NotificationPreferences {
     pub provider: Provider,
+    pub popup_sound: bool,
     pub enabled: bool,
     pub direct_messages: bool,
     pub room_messages: bool,
@@ -42,6 +43,7 @@ impl Default for NotificationPreferences {
     fn default() -> Self {
         Self {
             provider: Provider::System,
+            popup_sound: true,
             enabled: true,
             direct_messages: true,
             room_messages: true,
@@ -132,6 +134,7 @@ mod tests {
         assert!(!prefs.enabled);
         assert!(prefs.calls && prefs.show_preview && prefs.direct_messages);
         assert_eq!(prefs.provider, Provider::System);
+        assert!(prefs.popup_sound);
     }
 
     #[test]
