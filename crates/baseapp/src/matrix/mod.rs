@@ -948,6 +948,7 @@ impl MatrixClient {
                 }
             }
             Update::SignedOut => {
+                crate::presence::clear_alerts(cx);
                 self.public_profiles.clear();
                 self.profile.begin(cx);
                 self.profile.loading = false;
@@ -1170,7 +1171,7 @@ impl MatrixClient {
                             summary.muted = muted;
                         }
                         if muted {
-                            cx.dismiss_system_notification(room.as_str());
+                            crate::presence::dismiss(room.as_str(), cx);
                         }
                     }
                     Err(error) => self.notify(
@@ -1285,6 +1286,7 @@ impl MatrixClient {
                         &body,
                         &tag,
                         self.notifications.attention,
+                        self.notifications.provider,
                     );
                 }
             }
@@ -1404,6 +1406,7 @@ impl MatrixClient {
                         &name,
                         room.as_str(),
                         self.notifications.attention,
+                        self.notifications.provider,
                     );
                 }
                 self.line = Some(Line::Ringing { room, event, name });
@@ -1723,7 +1726,14 @@ impl MatrixClient {
         cx.notify();
     }
 
-    pub fn set_notifications(&mut self, preferences: NotificationPreferences) {
+    pub fn set_notifications(
+        &mut self,
+        preferences: NotificationPreferences,
+        cx: &mut Context<Self>,
+    ) {
+        if self.notifications != preferences {
+            crate::presence::clear_alerts(cx);
+        }
         self.notifications = preferences;
     }
 
@@ -1783,7 +1793,7 @@ impl MatrixClient {
 
     pub fn dismiss_alert(&self, cx: &mut Context<Self>) {
         if let Some(room) = &self.room {
-            cx.dismiss_system_notification(room.as_str());
+            crate::presence::dismiss(room.as_str(), cx);
         }
     }
 

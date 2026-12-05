@@ -21,6 +21,7 @@ use ui::{
 mod cache;
 mod downloads;
 mod matrix;
+mod notification_popup;
 mod notifications;
 mod updater;
 
@@ -398,6 +399,7 @@ mod notification_preferences_tests {
             font_size: 18.,
             photo_compress: false,
             notifications: NotificationPreferences {
+                provider: notifications::Provider::Custom,
                 enabled: false,
                 direct_messages: true,
                 room_messages: false,
@@ -507,7 +509,7 @@ impl Huddle {
                     let mut client = matrix::MatrixClient::new(cx);
                     client.set_photo_send(prefs.photo_compress, prefs.photo_size);
                     client.set_media_spoilers(prefs.hide_media, cx);
-                    client.set_notifications(prefs.notifications);
+                    client.set_notifications(prefs.notifications, cx);
                     client
                 });
                 cx.subscribe(&matrix, |this, _, _: &matrix::OpenSettings, cx| {
@@ -897,7 +899,7 @@ impl Huddle {
                 *value = !*value;
                 let prefs = this.notifications;
                 this.matrix
-                    .update(cx, |matrix, _| matrix.set_notifications(prefs));
+                    .update(cx, |matrix, cx| matrix.set_notifications(prefs, cx));
                 this.save();
                 cx.notify();
             }))
@@ -907,13 +909,58 @@ impl Huddle {
 
     fn notification_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = *cx.theme();
-        let delivery = vec![self.notification_row(
-            "notifications-enabled",
-            "Desktop notifications",
-            "Show alerts when you're not viewing the conversation",
-            |p| &mut p.enabled,
-            cx,
-        )];
+        let provider = Picker::new(
+            "notification-provider",
+            &self.popovers,
+            self.notifications.provider.label(),
+        )
+        .width(Picker::NARROW)
+        .items(notifications::Provider::ALL.into_iter().map(|provider| {
+            MenuItem::new(provider.id(), provider.label())
+                .selected(provider == self.notifications.provider)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.notifications.provider = provider;
+                    let prefs = this.notifications;
+                    this.matrix
+                        .update(cx, |matrix, cx| matrix.set_notifications(prefs, cx));
+                    this.save();
+                    cx.notify();
+                }))
+        }))
+        .into_any_element();
+        let delivery = vec![
+            self.notification_row(
+                "notifications-enabled",
+                "Desktop notifications",
+                "Show alerts when you're not viewing the conversation",
+                |p| &mut p.enabled,
+                cx,
+            ),
+            self.row(
+                "Notification provider",
+                "System notifications or a floating popup above other apps, without taking focus",
+                provider,
+                cx,
+            )
+            .into_any_element(),
+            Button::new("test-notification")
+                .secondary()
+                .label("Test notification")
+                .disabled(!self.notifications.enabled)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::presence::announce(
+                        cx,
+                        "Huddle",
+                        &this
+                            .notifications
+                            .preview("This is a test notification.".into()),
+                        "huddle-notification-test",
+                        false,
+                        this.notifications.provider,
+                    );
+                }))
+                .into_any_element(),
+        ];
         let categories = vec![
             self.notification_row(
                 "notifications-direct",
@@ -979,7 +1026,7 @@ impl Huddle {
                 .child(self.settings_card("Notify me about", categories, cx))
                 .child(self.settings_card("Privacy & attention", presentation, cx))
                 .child(div().text_size(theme.text(ui::Text::Small)).text_color(theme.muted_foreground)
-                    .child("These preferences apply to this device. Your system notification settings also apply.")))
+                    .child("These preferences apply to this device. The system provider follows your OS notification settings. Huddle popups appear in the top-right corner of each display; click View to open the conversation. If desktop popups aren't supported, system notifications are used.")))
             .into_any_element()
     }
 

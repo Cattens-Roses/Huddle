@@ -1,9 +1,33 @@
 //! Local desktop notification preferences; room unread state is independent.
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Provider {
+    #[default]
+    System,
+    Custom,
+}
+impl Provider {
+    pub const ALL: [Self; 2] = [Self::System, Self::Custom];
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::System => "System (default)",
+            Self::Custom => "Huddle (Zed style)",
+        }
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Custom => "custom",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NotificationPreferences {
+    pub provider: Provider,
     pub enabled: bool,
     pub direct_messages: bool,
     pub room_messages: bool,
@@ -17,6 +41,7 @@ pub struct NotificationPreferences {
 impl Default for NotificationPreferences {
     fn default() -> Self {
         Self {
+            provider: Provider::System,
             enabled: true,
             direct_messages: true,
             room_messages: true,
@@ -106,6 +131,22 @@ mod tests {
         let prefs: NotificationPreferences = serde_json::from_str(r#"{"enabled":false}"#).unwrap();
         assert!(!prefs.enabled);
         assert!(prefs.calls && prefs.show_preview && prefs.direct_messages);
+        assert_eq!(prefs.provider, Provider::System);
+    }
+
+    #[test]
+    fn notification_provider_round_trips_with_privacy_and_category_preferences() {
+        let prefs = NotificationPreferences {
+            provider: Provider::Custom,
+            show_preview: false,
+            room_messages: false,
+            ..Default::default()
+        };
+        let restored: NotificationPreferences =
+            serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(restored, prefs);
+        assert_eq!(restored.preview("Hidden text".into()), "New message");
+        assert!(!restored.allows_message(false, false, false));
     }
 
     #[test]

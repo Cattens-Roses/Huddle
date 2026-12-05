@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -19,9 +20,61 @@ struct Seat {
 
 impl Global for Seat {}
 
+struct Alerts {
+    window: WindowHandle<Huddle>,
+    tags: VecDeque<String>,
+}
+impl Global for Alerts {}
+
+fn alerts(cx: &mut App) -> Option<&mut Alerts> {
+    if cx.has_global::<Alerts>() {
+        Some(cx.global_mut::<Alerts>())
+    } else {
+        None
+    }
+}
+
+pub fn open_alert(room: &str, cx: &mut App) {
+    let Some(handle) = cx.try_global::<Alerts>().map(|alerts| alerts.window) else {
+        return;
+    };
+    handle
+        .update(cx, |app, window, cx| {
+            app.page = crate::Page::Home;
+            app.set_in_tray(false, window, cx);
+            reveal(window);
+            app.matrix
+                .update(cx, |client, cx| client.focus_room(room, window, cx));
+        })
+        .ok();
+}
+
+pub fn dismiss(room: &str, cx: &mut App) {
+    cx.dismiss_system_notification(room);
+    crate::notification_popup::dismiss(room, cx);
+    if let Some(alerts) = alerts(cx) {
+        alerts.tags.retain(|tag| tag != room);
+    }
+}
+
+pub fn clear_alerts(cx: &mut App) {
+    let tags = alerts(cx)
+        .map(|alerts| std::mem::take(&mut alerts.tags))
+        .unwrap_or_default();
+    for tag in tags {
+        cx.dismiss_system_notification(&tag);
+    }
+    crate::notification_popup::clear(cx);
+}
+
 /// Keeps a tray icon for the life of the process. Returns whether the icon is up, so closing
 /// the window can stay in the tray instead of ending the process.
 pub fn install(window: WindowHandle<Huddle>, cx: &mut App) -> bool {
+    cx.set_global(Alerts {
+        window,
+        tags: VecDeque::new(),
+    });
+    cx.on_system_notification_response(|response, cx| open_alert(&response.tag, cx));
     let Ok(icon) = mark() else {
         log::warn!("tray: the icon could not be built");
         return false;
@@ -43,21 +96,6 @@ pub fn install(window: WindowHandle<Huddle>, cx: &mut App) -> bool {
         return false;
     };
 
-    cx.on_system_notification_response(move |response, cx| {
-        let Some(window) = cx.try_global::<Seat>().map(|seat| seat.window) else {
-            return;
-        };
-        let room = response.tag.to_string();
-        window
-            .update(cx, |app, window, cx| {
-                app.set_in_tray(false, window, cx);
-                reveal(window);
-                app.matrix
-                    .update(cx, |client, cx| client.focus_room(&room, window, cx));
-            })
-            .ok();
-    });
-
     let watch = cx.spawn(async move |cx| {
         loop {
             cx.background_executor()
@@ -75,13 +113,35 @@ pub fn install(window: WindowHandle<Huddle>, cx: &mut App) -> bool {
 }
 
 /// A new message the person is not already looking at.
-pub fn announce(cx: &mut App, title: &str, body: &str, room: &str, attention: bool) {
-    cx.show_system_notification(SystemNotification {
-        tag: SharedString::from(room.to_owned()),
-        title: SharedString::from(title.to_owned()),
-        body: SharedString::from(body.to_owned()),
-        actions: Vec::new(),
+pub fn announce(
+    cx: &mut App,
+    title: &str,
+    body: &str,
+    room: &str,
+    attention: bool,
+    provider: crate::notifications::Provider,
+) {
+    let retired = alerts(cx).and_then(|alerts| {
+        if !alerts.tags.iter().any(|tag| tag == room) {
+            alerts.tags.push_back(room.to_owned());
+        }
+        (alerts.tags.len() > 128)
+            .then(|| alerts.tags.pop_front())
+            .flatten()
     });
+    if let Some(tag) = retired {
+        cx.dismiss_system_notification(&tag);
+    }
+    if provider == crate::notifications::Provider::System
+        || !crate::notification_popup::show(title, body, room, cx)
+    {
+        cx.show_system_notification(SystemNotification {
+            tag: SharedString::from(room.to_owned()),
+            title: SharedString::from(title.to_owned()),
+            body: SharedString::from(body.to_owned()),
+            actions: Vec::new(),
+        });
+    }
     if !attention {
         return;
     }
