@@ -753,7 +753,11 @@ impl MatrixClient {
             return;
         }
         match update {
-            Update::AccessToken { user, ticket, token } => {
+            Update::AccessToken {
+                user,
+                ticket,
+                token,
+            } => {
                 if self.phase != Phase::SignedIn
                     || self.dialog != Some(Dialog::Profile)
                     || ticket != self.profile.ticket
