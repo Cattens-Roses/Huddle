@@ -1,6 +1,7 @@
 mod backend;
 mod composer_shortcuts;
 mod download_ui;
+mod media_spoiler;
 mod media_ui;
 mod media_zoom;
 mod mention_ui;
@@ -485,6 +486,7 @@ pub struct MatrixClient {
     cache_status: Option<String>,
     viewing: Option<View>,
     media_zoom: media_zoom::Zoom,
+    media_spoilers: media_spoiler::State,
     mention_drafts: [mentions::Draft; 2],
     download_jobs: Vec<download_ui::Job>,
     download_ticket: u64,
@@ -644,6 +646,7 @@ impl MatrixClient {
             cache_status: None,
             viewing: None,
             media_zoom: media_zoom::Zoom::default(),
+            media_spoilers: Default::default(),
             mention_drafts: Default::default(),
             download_jobs: Vec::new(),
             download_ticket: 0,
@@ -974,6 +977,7 @@ impl MatrixClient {
                 self.timelines.clear();
                 self.reply_previews.borrow_mut().clear();
                 self.members.clear();
+                self.media_spoilers.reset();
                 self.room = None;
                 self.space = None;
                 self.space_trail.clear();
@@ -2092,6 +2096,7 @@ impl MatrixClient {
                 .flatten();
         }
         if self.room.as_ref() != Some(&id) {
+            self.media_spoilers.reset();
             self.readers_view = None;
             self.stop_typing();
             self.cancel_compress();
@@ -5567,7 +5572,7 @@ impl MatrixClient {
                 .flex_col()
                 .gap_1()
                 .when_some(message.picture.as_ref(), |body, picture| {
-                    body.child(self.render_picture(picture, cx))
+                    body.child(self.render_picture(picture, &key, cx))
                 })
                 .when(!message.rich.is_empty(), |body| body.child(rich(false, cx)))
                 .into_any_element(),
@@ -5581,7 +5586,7 @@ impl MatrixClient {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(self.render_video(picture, cx))
+                    .child(self.render_video(picture, &key, cx))
                     .when(!message.rich.is_empty(), |body| body.child(rich(false, cx)))
                     .into_any_element()
             }
@@ -5923,7 +5928,15 @@ impl MatrixClient {
         .into_any_element()
     }
 
-    fn render_video(&self, video: &Picture, cx: &mut Context<Self>) -> AnyElement {
+    fn render_video(
+        &self,
+        video: &Picture,
+        reveal_key: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.media_spoilers.hidden(reveal_key) {
+            return self.render_media_spoiler(video, reveal_key, true, cx);
+        }
         let theme = *cx.theme();
         let key = format!("{}#poster", video.key);
         let state = {
@@ -6771,7 +6784,15 @@ impl MatrixClient {
         cx.notify();
     }
 
-    fn render_picture(&self, picture: &Picture, cx: &mut Context<Self>) -> AnyElement {
+    fn render_picture(
+        &self,
+        picture: &Picture,
+        reveal_key: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.media_spoilers.hidden(reveal_key) {
+            return self.render_media_spoiler(picture, reveal_key, false, cx);
+        }
         let theme = *cx.theme();
         let (width, height) = fit(picture.width, picture.height);
         let size = match &picture.source {

@@ -169,6 +169,7 @@ struct Huddle {
     ambient_motion: bool,
     photo_compress: bool,
     photo_size: PhotoSize,
+    hide_media: bool,
     ambient_started: Instant,
     ambient_bounds: Rc<Cell<Bounds<gpui::Pixels>>>,
     focus: FocusHandle,
@@ -203,6 +204,7 @@ struct Preferences {
     ambient_motion: bool,
     photo_compress: bool,
     photo_size: PhotoSize,
+    hide_media: bool,
     notifications: NotificationPreferences,
     auto_update: bool,
     download_updates: bool,
@@ -226,6 +228,7 @@ impl Default for Preferences {
             ambient_motion: true,
             photo_compress: true,
             photo_size: PhotoSize::Balanced,
+            hide_media: false,
             notifications: NotificationPreferences::default(),
             auto_update: true,
             download_updates: true,
@@ -294,6 +297,7 @@ impl Preferences {
                     prefs.photo_compress = value.parse().unwrap_or(prefs.photo_compress)
                 }
                 "photo_size" => prefs.photo_size = PhotoSize::from_id(value),
+                "hide_media" => prefs.hide_media = value.parse().unwrap_or(prefs.hide_media),
                 "notifications" => {
                     prefs.notifications = serde_json::from_str(value).unwrap_or(prefs.notifications)
                 }
@@ -321,7 +325,7 @@ impl Preferences {
     }
     fn encode(self) -> String {
         format!(
-            "theme={}\nrounding={}\nblur={}\nblur_window={}\nfont_size={}\nicon_pack={}\ntransparent={}\ntransparency={}\nstillness={}\npace={}\nambient={}\nambient_style={}\nambient_motion={}\nphoto_compress={}\nphoto_size={}\nnotifications={}\nauto_update={}\ndownload_updates={}\n",
+            "theme={}\nrounding={}\nblur={}\nblur_window={}\nfont_size={}\nicon_pack={}\ntransparent={}\ntransparency={}\nstillness={}\npace={}\nambient={}\nambient_style={}\nambient_motion={}\nphoto_compress={}\nphoto_size={}\nnotifications={}\nauto_update={}\ndownload_updates={}\nhide_media={}\n",
             self.theme.id(),
             self.rounding.id(),
             self.blur,
@@ -339,7 +343,8 @@ impl Preferences {
             self.photo_size.id(),
             serde_json::to_string(&self.notifications).expect("notification preferences serialize"),
             self.auto_update,
-            self.download_updates
+            self.download_updates,
+            self.hide_media
         )
     }
 }
@@ -361,6 +366,17 @@ fn preferences_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod notification_preferences_tests {
     use super::*;
+
+    #[test]
+    fn media_spoiler_preference_survives_restart_and_old_configs_keep_media_visible() {
+        let prefs = Preferences {
+            hide_media: true,
+            ..Default::default()
+        };
+        assert!(Preferences::parse(&prefs.encode()).hide_media);
+        assert!(!Preferences::parse("font_size=16\n").hide_media);
+        assert!(!Preferences::parse("hide_media=invalid\n").hide_media);
+    }
 
     #[test]
     fn update_download_preference_round_trips_and_old_configs_keep_the_default() {
@@ -470,6 +486,7 @@ impl Huddle {
             ambient_motion: prefs.ambient_motion,
             photo_compress: prefs.photo_compress,
             photo_size: prefs.photo_size,
+            hide_media: prefs.hide_media,
             ambient_started: Instant::now(),
             ambient_bounds: Rc::new(Cell::new(Bounds::default())),
             focus: cx.focus_handle(),
@@ -489,6 +506,7 @@ impl Huddle {
                 let matrix = cx.new(|cx| {
                     let mut client = matrix::MatrixClient::new(cx);
                     client.set_photo_send(prefs.photo_compress, prefs.photo_size);
+                    client.set_media_spoilers(prefs.hide_media, cx);
                     client.set_notifications(prefs.notifications);
                     client
                 });
@@ -555,6 +573,7 @@ impl Huddle {
             ambient_motion: self.ambient_motion,
             photo_compress: self.photo_compress,
             photo_size: self.photo_size,
+            hide_media: self.hide_media,
             notifications: self.notifications,
             auto_update: self.auto_update,
             download_updates: self.download_updates,
@@ -1280,6 +1299,16 @@ impl Render for Huddle {
                         cx.notify();
                     }))
                     .into_any_element();
+                let hide_media = Switch::new("hide-media", self.hide_media)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.hide_media = !this.hide_media;
+                        this.matrix.update(cx, |matrix, cx| {
+                            matrix.set_media_spoilers(this.hide_media, cx)
+                        });
+                        this.save();
+                        cx.notify();
+                    }))
+                    .into_any_element();
                 let photo_compress = Switch::new("photo-compress", self.photo_compress)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.photo_compress = !this.photo_compress;
@@ -1497,6 +1526,9 @@ impl Render for Huddle {
                                     ],
                                 cx,
                             ))
+                            .child(self.settings_card("Media", vec![
+                                self.row("Cover photos and videos", "Hide attachments and reply thumbnails until you click to reveal them", hide_media, cx).into_any_element(),
+                            ], cx))
                             .child(self.settings_card(
                                 "Sending photos",
                                 vec![

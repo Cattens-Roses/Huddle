@@ -67,6 +67,16 @@ impl MatrixClient {
         picture: &Picture,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let reveal_key = format!("{id}-reply-image-{}", picture.key);
+        if self.media_spoilers.hidden(&reveal_key) {
+            return div()
+                .size(px(40.))
+                .flex_none()
+                .rounded(px(5.))
+                .overflow_hidden()
+                .child(self.spoiler_cover(&reveal_key, true, cx))
+                .into_any_element();
+        }
         let theme = *cx.theme();
         let source = picture
             .thumbnail
