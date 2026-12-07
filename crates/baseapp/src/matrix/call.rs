@@ -255,10 +255,7 @@ async fn open(
         }
     };
 
-    std::thread::Builder::new()
-        .name("huddle-call".into())
-        .spawn(move || window(address, bridge, ended_for_window, ready_tx, on_close))
-        .map_err(|_| anyhow!("The call window couldn't open."))?;
+    start_window(move || window(address, bridge, ended_for_window, ready_tx, on_close))?;
 
     let proxy = ready_rx
         .await
@@ -310,6 +307,41 @@ fn intent(join: bool, direct: bool, voice: bool) -> Intent {
     }
 }
 
+// GTK must stay on the same thread for the entire process, including subsequent
+// calls. GPUI has its own event loop, so the call host uses a dedicated thread.
+#[cfg(target_os = "linux")]
+fn start_window(task: impl FnOnce() + Send + 'static) -> Result<()> {
+    use std::sync::{OnceLock, mpsc};
+    type Job = Box<dyn FnOnce() + Send>;
+    static WORKER: OnceLock<Option<mpsc::Sender<Job>>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("huddle-call".into())
+            .spawn(move || {
+                for task in receiver {
+                    task();
+                }
+            })
+            .ok()
+            .map(|_| sender)
+    });
+    worker
+        .as_ref()
+        .ok_or_else(|| anyhow!("The call window couldn't open."))?
+        .send(Box::new(task))
+        .map_err(|_| anyhow!("The call window couldn't open."))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_window(task: impl FnOnce() + Send + 'static) -> Result<()> {
+    std::thread::Builder::new()
+        .name("huddle-call".into())
+        .spawn(task)
+        .map(|_| ())
+        .map_err(|_| anyhow!("The call window couldn't open."))
+}
+
 fn window(
     url: String,
     bridge: Arc<WidgetDriverHandle>,
@@ -318,7 +350,13 @@ fn window(
     on_close: impl FnOnce() + Send + 'static,
 ) {
     let mut builder = EventLoopBuilder::<Wake>::with_user_event();
-    let event_loop = builder.build();
+    #[cfg(target_os = "linux")]
+    {
+        use tao::platform::unix::EventLoopBuilderExtUnix;
+        builder.with_any_thread(true);
+    }
+    #[allow(unused_mut)]
+    let mut event_loop = builder.build();
     let proxy = event_loop.create_proxy();
     let view = WindowBuilder::new()
         .with_title("Huddle call")
@@ -343,7 +381,9 @@ fn window(
     }
     let mut closed = false;
     let mut on_close = Some(on_close);
-    event_loop.run(move |event, _, flow| {
+    let handler = move |event: Event<'_, Wake>,
+                        _: &tao::event_loop::EventLoopWindowTarget<Wake>,
+                        flow: &mut ControlFlow| {
         *flow = ControlFlow::Wait;
         let _alive = &window;
         match event {
@@ -367,7 +407,38 @@ fn window(
             }
             _ => {}
         }
-    });
+    };
+    // EventLoop::run exits the process when the call closes on Linux.
+    // Return to the host thread instead so Huddle and future calls stay alive.
+    #[cfg(target_os = "linux")]
+    {
+        use tao::platform::run_return::EventLoopExtRunReturn;
+        event_loop.run_return(handler);
+    }
+    #[cfg(not(target_os = "linux"))]
+    event_loop.run(handler);
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod linux_tests {
+    use super::*;
+
+    #[test]
+    fn successive_call_windows_share_the_same_gtk_thread() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        for _ in 0..2 {
+            let sender = sender.clone();
+            start_window(move || sender.send(std::thread::current().id()).unwrap()).unwrap();
+        }
+        let first = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let second = receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(first, second);
+        assert_ne!(first, std::thread::current().id());
+    }
 }
 
 fn build_view(

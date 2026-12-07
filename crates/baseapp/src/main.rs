@@ -1809,7 +1809,22 @@ impl Render for Huddle {
                     .text_color(theme.muted_foreground)
                     .text_size(theme.text(ui::Text::Small))
                     .child("Huddle")
-                    .window_control_area(gpui::WindowControlArea::Drag),
+                    .window_control_area(gpui::WindowControlArea::Drag)
+                    .when(cfg!(target_os = "linux"), |title| {
+                        title
+                            .on_mouse_down(gpui::MouseButton::Left, |event, window, cx| {
+                                cx.stop_propagation();
+                                if event.click_count == 2 {
+                                    window.zoom_window();
+                                } else {
+                                    window.start_window_move();
+                                }
+                            })
+                            .on_mouse_down(gpui::MouseButton::Right, |event, window, cx| {
+                                cx.stop_propagation();
+                                window.show_window_menu(event.position);
+                            })
+                    }),
             )
             .child(WindowControls::new(false).on_close(|window, cx| {
                 if presence::allow_close(window, cx) {
@@ -1920,7 +1935,13 @@ impl Render for Huddle {
                         ),
                 )
             })
-            .child(toolbar)
+            // Some X11 setups without a compositor require server decorations.
+            // Keep a single titlebar even when GPUI must fall back to those.
+            .when(
+                !cfg!(target_os = "linux")
+                    || matches!(window.window_decorations(), gpui::Decorations::Client { .. }),
+                |root| root.child(toolbar),
+            )
             .child({
                 let sidebar = div().flex_none().h_full().overflow_hidden().child(sidebar);
                 let sidebar = if ui::motion::animates(cx) {
@@ -1961,6 +1982,11 @@ impl Render for Huddle {
                     .action(Button::new("update-restart-now").primary().label("Restart now")
                         .on_click(cx.listener(|this, _, _, cx| { this.restart_prompt = false; updater::apply_ready(); cx.notify(); })))
             ))
+            .map(|root| {
+                #[cfg(target_os = "linux")]
+                let root = root.child(ui::WindowFrame::new());
+                root
+            })
             .into_any_element()
     }
 }
@@ -2095,6 +2121,7 @@ fn main() {
                         ..Default::default()
                     }),
                     app_owns_titlebar_drag: true,
+                    window_decorations: Some(gpui::WindowDecorations::Client),
                     window_min_size: Some(gpui::size(px(480.), px(400.))),
                     app_id: Some("huddle".into()),
                     ..Default::default()
@@ -2125,6 +2152,11 @@ fn main() {
                             });
                             this.activation_observer =
                                 Some(cx.observe_window_activation(window, |this, window, cx| {
+                                    // Linux minimizes instead of hiding the native window.
+                                    // Restoring it from the taskbar must restore its content too.
+                                    if window.is_window_active() {
+                                        this.set_in_tray(false, window, cx);
+                                    }
                                     let focused =
                                         window.is_window_active() && this.page == Page::Home;
                                     this.matrix.update(cx, |client, cx| {

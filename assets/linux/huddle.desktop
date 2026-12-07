@@ -1,11 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Huddle
-GenericName=Desktop Application
-Comment=A reusable desktop shell with appearance settings
+GenericName=Chat
+Comment=A Matrix chat client
 Icon=huddle
-Exec=huddle
+Exec=huddle %U
+MimeType=x-scheme-handler/matrix;
 Terminal=false
-Categories=Utility;
+Categories=Network;InstantMessaging;
 StartupWMClass=huddle
 StartupNotify=true

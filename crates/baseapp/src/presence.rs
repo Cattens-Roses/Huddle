@@ -152,7 +152,8 @@ pub fn announce(
     if !preferences.attention {
         return;
     }
-    let Some(window) = cx.try_global::<Seat>().map(|seat| seat.window) else {
+    // Attention does not depend on a tray host being available (e.g. GNOME).
+    let Some(window) = cx.try_global::<Alerts>().map(|alerts| alerts.window) else {
         return;
     };
     window
