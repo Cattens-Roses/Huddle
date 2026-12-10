@@ -58,6 +58,8 @@ use rich::OnLink;
 pub use photo::PhotoSize;
 
 const RAIL: Pixels = px(72.);
+/// How wide an open or closed rail folder is, around its 48px icons.
+const RAIL_FOLDER: Pixels = px(58.);
 const CHANNELS: Pixels = px(240.);
 const MEMBERS: Pixels = px(232.);
 const THREAD_PANEL: Pixels = px(380.);
@@ -4376,7 +4378,9 @@ impl MatrixClient {
                 },
             );
         div()
-            .w_full()
+            // Narrower than the rail so the folder hugs its icons instead of
+            // running edge to edge.
+            .w(RAIL_FOLDER)
             .flex_none()
             .flex()
             .flex_col()
