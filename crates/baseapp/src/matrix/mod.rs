@@ -25,7 +25,8 @@ use crate::cache::Cache;
 use crate::notifications::NotificationPreferences;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,7 +51,7 @@ use ui::{
 
 use backend::{
     Answer, Command, Event, Member, Message, MessageKind, Picture, Reaction, Recovery, RoomKind,
-    RoomSummary, Step, Update, Verify,
+    FillRoom, RoomSummary, Step, Update, Verify,
 };
 use rich::OnLink;
 
@@ -198,6 +199,9 @@ struct SearchHit<'a> {
     message: &'a Message,
     ranges: Vec<std::ops::Range<usize>>,
 }
+
+/// How many recent messages a Home search loads from each conversation by default.
+pub const DEFAULT_SEARCH_DEPTH: usize = 800;
 
 const SEARCH_TIPS: &str =
     "Try fewer words, \"an exact phrase\", from:name for one sender or in:name for one conversation.";
@@ -535,6 +539,12 @@ pub struct MatrixClient {
     thread_draft: Entity<Input>,
     field: Entity<Input>,
     home_search: Entity<Input>,
+    /// How many recent messages a Home search loads from each conversation.
+    search_depth: usize,
+    /// The running history fill for the Home search, cancelled when the search clears.
+    search_fill: Option<Arc<AtomicBool>>,
+    /// Conversations the fill is still paging.
+    search_pending: HashSet<OwnedRoomId>,
     profile_name: Entity<Input>,
     profile: profile::Panel,
     public_profiles: Cache<profile::Public>,
@@ -682,6 +692,9 @@ impl MatrixClient {
             attachment: None,
             photo_compress: true,
             photo_size: PhotoSize::Balanced,
+            search_depth: DEFAULT_SEARCH_DEPTH,
+            search_fill: None,
+            search_pending: HashSet::new(),
             compressing: None,
             attach_ticket: 0,
             profile_photo: None,
@@ -748,14 +761,69 @@ impl MatrixClient {
         App::on_action(cx, move |_: &Copy, cx: &mut App| {
             this.update(cx, |this, cx| this.copy_mark(cx)).ok();
         });
-        cx.observe(&client.home_search, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe(&client.home_search, |this, _, cx| {
+            this.sync_search_fill(cx);
+            cx.notify();
+        })
+        .detach();
         cx.on_release(|this, cx| {
             this.media.get_mut().clear();
             this.release_retired_images(cx);
         })
         .detach();
         client
+    }
+
+    pub fn set_search_depth(&mut self, depth: usize) {
+        self.search_depth = depth;
+    }
+
+    /// Starts loading history for every conversation when a Home search begins,
+    /// and stops it when the search clears.
+    fn sync_search_fill(&mut self, cx: &mut Context<Self>) {
+        let active = self.phase == Phase::SignedIn && self.searching_home(cx).is_some();
+        match (&self.search_fill, active) {
+            (None, true) => self.start_search_fill(),
+            (Some(cancel), false) => {
+                cancel.store(true, Ordering::Relaxed);
+                self.search_fill = None;
+                self.search_pending.clear();
+            }
+            _ => {}
+        }
+    }
+
+    fn start_search_fill(&mut self) {
+        let limit = self.search_depth;
+        let rooms: Vec<FillRoom> = self
+            .rooms
+            .iter()
+            .filter(|room| !room.invite && room.kind != RoomKind::Space)
+            .filter_map(|room| {
+                let timeline = self.timelines.get(&room.id);
+                let loaded = timeline.is_some_and(|timeline| timeline.loaded);
+                let have = timeline.map_or(0, |timeline| timeline.messages.len());
+                let token = timeline.and_then(|timeline| timeline.token.clone());
+                let busy = timeline.is_some_and(|timeline| timeline.loading);
+                let full = loaded && (have >= limit || token.is_none());
+                (!busy && !full).then(|| FillRoom {
+                    room: room.id.clone(),
+                    loaded,
+                    have,
+                    token,
+                })
+            })
+            .collect();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.search_pending = rooms.iter().map(|fill| fill.room.clone()).collect();
+        self.search_fill = Some(cancel.clone());
+        if !rooms.is_empty() {
+            self.command(Command::SearchFill {
+                rooms,
+                limit,
+                cancel,
+            });
+        }
     }
 
     pub fn set_photo_send(&mut self, compress: bool, size: PhotoSize) {
@@ -1262,6 +1330,11 @@ impl MatrixClient {
                 token,
                 older,
             } => self.history(room, events, token, older, cx),
+            Update::SearchFilled { room } => {
+                if self.search_pending.remove(&room) {
+                    cx.notify();
+                }
+            }
             Update::HistoryFailed { room } => {
                 let queued = if let Some(timeline) = self.timelines.get_mut(&room) {
                     timeline.loading = false;
@@ -1531,6 +1604,13 @@ impl MatrixClient {
         timeline.loading = false;
         timeline.history_error = false;
         if older {
+            // A search fill and a scroll back can page the same room at once.
+            let known: HashSet<&EventId> = timeline
+                .messages
+                .iter()
+                .filter_map(|message| message.id.as_deref())
+                .collect();
+            fresh.retain(|message| message.id.as_deref().is_none_or(|id| !known.contains(id)));
             let before = timeline.messages.len();
             timeline.messages.splice(0..0, fresh);
             for event in relations {
@@ -7334,7 +7414,10 @@ impl MatrixClient {
                     .flex_none()
                     .text_size(theme.text(Text::Small))
                     .text_color(theme.muted_foreground)
-                    .child(format!("in {searched} loaded conversations")),
+                    .child(match self.search_pending.len() {
+                        0 => format!("in {searched} conversations"),
+                        left => format!("Loading history · {left} conversations left"),
+                    }),
             );
 
         let mark = gpui::HighlightStyle {
@@ -7440,7 +7523,11 @@ impl MatrixClient {
                         .px_4()
                         .items_center()
                         .text_color(theme.muted_foreground)
-                        .child("No loaded messages match your search.")
+                        .child(if self.search_pending.is_empty() {
+                            "No messages match your search."
+                        } else {
+                            "No matches yet. Still loading history…"
+                        })
                         .child(
                             div()
                                 .text_size(theme.text(Text::Small))

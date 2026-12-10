@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -73,6 +74,8 @@ const DEVICE_NAME: &str = "Huddle";
 const HISTORY: u32 = 60;
 const PAGE: usize = 20;
 const THREAD: u32 = 100;
+/// How many rooms a search fill pages at once.
+const FILL_ROOMS: usize = 3;
 pub const SIGN_UP: &str = "https://app.element.io/#/register";
 const NO_IDENTITY: &str =
     "Your account has no other verified device yet. Use your recovery key instead, or set one up.";
@@ -212,6 +215,15 @@ pub enum Answer {
     EmailConfirmed,
 }
 
+/// Where a room's history stands when a search starts filling it.
+pub struct FillRoom {
+    pub room: OwnedRoomId,
+    /// Whether the newest page is already loaded; if not, the fill loads it first.
+    pub loaded: bool,
+    pub have: usize,
+    pub token: Option<String>,
+}
+
 pub enum Command {
     CopyAccessToken {
         ticket: u64,
@@ -274,6 +286,12 @@ pub enum Command {
     Older {
         room: OwnedRoomId,
         from: String,
+    },
+    /// Pages each room's history back until it holds `limit` messages, for search.
+    SearchFill {
+        rooms: Vec<FillRoom>,
+        limit: usize,
+        cancel: Arc<AtomicBool>,
     },
     Thread {
         room: OwnedRoomId,
@@ -430,6 +448,10 @@ pub enum Update {
         older: bool,
     },
     HistoryFailed {
+        room: OwnedRoomId,
+    },
+    /// A room a `SearchFill` was paging has as much history as it is going to get.
+    SearchFilled {
         room: OwnedRoomId,
     },
     ReplyLoaded {
@@ -1535,6 +1557,25 @@ async fn handle(
             );
             post(outbox, Update::Receipts { room: id, readers });
         }
+        Command::SearchFill {
+            rooms,
+            limit,
+            cancel,
+        } => {
+            futures::stream::iter(rooms)
+                .for_each_concurrent(FILL_ROOMS, |fill| {
+                    let cancel = cancel.clone();
+                    async move {
+                        let id = fill.room.clone();
+                        if let Err(error) = search_fill(client, outbox, fill, limit, &cancel).await
+                        {
+                            log::debug!("matrix: could not load search history: {error:#}");
+                        }
+                        post(outbox, Update::SearchFilled { room: id });
+                    }
+                })
+                .await;
+        }
         Command::Thread { room: id, root } => {
             let room = joined(client, &id)?;
             let mut options = RelationsOptions::default();
@@ -2135,6 +2176,41 @@ async fn watch_sas(outbox: Outbox, shared: Arc<Shared>, sas: SasVerification) {
     }
     shared.set_sas(None);
     shared.set_request(None);
+}
+
+/// Pages one room back for search, posting each page as history so it lands in the
+/// timeline like any scroll back. It never sends read receipts.
+async fn search_fill(
+    client: &Client,
+    outbox: &Outbox,
+    fill: FillRoom,
+    limit: usize,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let room = joined(client, &fill.room)?;
+    let mut have = fill.have;
+    let mut token = fill.token;
+    let mut loaded = fill.loaded;
+    while !cancel.load(Ordering::Relaxed) && have < limit && (!loaded || token.is_some()) {
+        let from = if loaded { token.clone() } else { None };
+        let (events, next) = page(&room, from).await?;
+        have += events
+            .iter()
+            .filter(|event| matches!(event, Event::Message(message) if message.thread.is_none()))
+            .count();
+        post(
+            outbox,
+            Update::History {
+                room: fill.room.clone(),
+                events,
+                token: next.clone(),
+                older: loaded,
+            },
+        );
+        loaded = true;
+        token = next;
+    }
+    Ok(())
 }
 
 fn joined(client: &Client, id: &OwnedRoomId) -> Result<Room> {

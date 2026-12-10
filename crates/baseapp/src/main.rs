@@ -171,6 +171,7 @@ struct Huddle {
     ambient_motion: bool,
     photo_compress: bool,
     photo_size: PhotoSize,
+    search_depth: usize,
     hide_media: bool,
     ambient_started: Instant,
     ambient_bounds: Rc<Cell<Bounds<gpui::Pixels>>>,
@@ -208,6 +209,7 @@ struct Preferences {
     ambient_motion: bool,
     photo_compress: bool,
     photo_size: PhotoSize,
+    search_depth: usize,
     hide_media: bool,
     notifications: NotificationPreferences,
     auto_update: bool,
@@ -232,6 +234,7 @@ impl Default for Preferences {
             ambient_motion: true,
             photo_compress: true,
             photo_size: PhotoSize::Balanced,
+            search_depth: matrix::DEFAULT_SEARCH_DEPTH,
             hide_media: false,
             notifications: NotificationPreferences::default(),
             auto_update: true,
@@ -301,6 +304,12 @@ impl Preferences {
                     prefs.photo_compress = value.parse().unwrap_or(prefs.photo_compress)
                 }
                 "photo_size" => prefs.photo_size = PhotoSize::from_id(value),
+                "search_depth" => {
+                    prefs.search_depth = value
+                        .parse::<usize>()
+                        .unwrap_or(prefs.search_depth)
+                        .clamp(SEARCH_DEPTHS[0], SEARCH_DEPTHS[SEARCH_DEPTHS.len() - 1])
+                }
                 "hide_media" => prefs.hide_media = value.parse().unwrap_or(prefs.hide_media),
                 "notifications" => {
                     prefs.notifications = serde_json::from_str::<NotificationPreferences>(value)
@@ -331,7 +340,7 @@ impl Preferences {
     }
     fn encode(self) -> String {
         format!(
-            "theme={}\nrounding={}\nblur={}\nblur_window={}\nfont_size={}\nicon_pack={}\ntransparent={}\ntransparency={}\nstillness={}\npace={}\nambient={}\nambient_style={}\nambient_motion={}\nphoto_compress={}\nphoto_size={}\nnotifications={}\nauto_update={}\ndownload_updates={}\nhide_media={}\n",
+            "theme={}\nrounding={}\nblur={}\nblur_window={}\nfont_size={}\nicon_pack={}\ntransparent={}\ntransparency={}\nstillness={}\npace={}\nambient={}\nambient_style={}\nambient_motion={}\nphoto_compress={}\nphoto_size={}\nnotifications={}\nauto_update={}\ndownload_updates={}\nhide_media={}\nsearch_depth={}\n",
             self.theme.id(),
             self.rounding.id(),
             self.blur,
@@ -350,10 +359,14 @@ impl Preferences {
             serde_json::to_string(&self.notifications).expect("notification preferences serialize"),
             self.auto_update,
             self.download_updates,
-            self.hide_media
+            self.hide_media,
+            self.search_depth
         )
     }
 }
+
+/// The choices for how many messages search loads per conversation.
+const SEARCH_DEPTHS: [usize; 6] = [200, 400, 800, 1600, 3000, 5000];
 
 fn preferences_path() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
@@ -427,6 +440,18 @@ mod notification_preferences_tests {
     }
 
     #[test]
+    fn search_depth_round_trips_and_stays_in_range() {
+        let prefs = Preferences {
+            search_depth: 1600,
+            ..Default::default()
+        };
+        assert_eq!(Preferences::parse(&prefs.encode()).search_depth, 1600);
+        assert_eq!(Preferences::parse("font_size=16\n").search_depth, 800);
+        assert_eq!(Preferences::parse("search_depth=5\n").search_depth, 200);
+        assert_eq!(Preferences::parse("search_depth=nope\n").search_depth, 800);
+    }
+
+    #[test]
     fn notifications_keep_defaults_for_old_or_invalid_config() {
         for config in ["font_size=16\n", "notifications=not-json\nfont_size=16\n"] {
             let prefs = Preferences::parse(config);
@@ -497,6 +522,7 @@ impl Huddle {
             ambient_motion: prefs.ambient_motion,
             photo_compress: prefs.photo_compress,
             photo_size: prefs.photo_size,
+            search_depth: prefs.search_depth,
             hide_media: prefs.hide_media,
             ambient_started: Instant::now(),
             ambient_bounds: Rc::new(Cell::new(Bounds::default())),
@@ -519,6 +545,7 @@ impl Huddle {
                 let matrix = cx.new(|cx| {
                     let mut client = matrix::MatrixClient::new(cx);
                     client.set_photo_send(prefs.photo_compress, prefs.photo_size);
+                    client.set_search_depth(prefs.search_depth);
                     client.set_media_spoilers(prefs.hide_media, cx);
                     client.set_notifications(prefs.notifications, cx);
                     client
@@ -586,6 +613,7 @@ impl Huddle {
             ambient_motion: self.ambient_motion,
             photo_compress: self.photo_compress,
             photo_size: self.photo_size,
+            search_depth: self.search_depth,
             hide_media: self.hide_media,
             notifications: self.notifications,
             auto_update: self.auto_update,
@@ -1545,6 +1573,21 @@ impl Render for Huddle {
                             }))
                     }))
                     .into_any_element();
+                let search_depth =
+                    Picker::new("search-depth", &self.popovers, self.search_depth.to_string())
+                        .width(Picker::NARROW)
+                        .items(SEARCH_DEPTHS.into_iter().map(|depth| {
+                            MenuItem::new(SharedString::from(format!("search-depth-{depth}")), depth.to_string())
+                                .selected(depth == self.search_depth)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.search_depth = depth;
+                                    this.matrix
+                                        .update(cx, |matrix, _| matrix.set_search_depth(depth));
+                                    this.save();
+                                    cx.notify();
+                                }))
+                        }))
+                        .into_any_element();
                 let font = div()
                     .flex()
                     .items_center()
@@ -1767,7 +1810,10 @@ impl Render for Huddle {
                                         .into_any_element(),
                                     ],
                                 cx,
-                            )),
+                            ))
+                            .child(self.settings_card("Search", vec![
+                                self.row("Messages per conversation", "How many recent messages search loads from each conversation and room", search_depth, cx).into_any_element(),
+                            ], cx)),
                     )
                     .into_any_element()
             }
