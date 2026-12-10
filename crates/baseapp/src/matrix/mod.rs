@@ -4249,16 +4249,6 @@ impl MatrixClient {
                             ),
                     ),
             )
-            .when(!expanded && unread > 0, |header| {
-                header.child(
-                    unread::badge(unread, cx)
-                        .absolute()
-                        .right(px(-5.))
-                        .bottom(px(-3.))
-                        .border_2()
-                        .border_color(theme.sidebar),
-                )
-            })
             .with_spring(
                 SharedString::from(format!("folder-hover-{id}")),
                 SpringAnimation::new(ui::Springs::RESPONSIVE).to(if hovered { 1. } else { 0. }),
@@ -4315,7 +4305,17 @@ impl MatrixClient {
             .py_1()
             .rounded(px(18.))
             .bg(theme.primary.opacity(if active { 0.14 } else { 0.06 }))
-            .child(header)
+            // Like a rail icon's, the badge stays outside the header's scaled layer.
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .size(px(48.))
+                    .child(header)
+                    .when(!expanded && unread > 0, |slot| {
+                        slot.child(unread::rail_badge(unread, cx))
+                    }),
+            )
             .child(body)
             .motion(
                 SharedString::from(format!("folder-enter-{id}")),
@@ -4396,106 +4396,109 @@ impl MatrixClient {
                             },
                         )
                 })
+                // The badge sits beside the icon rather than in it: the icon's hover
+                // scale paints it as a layer clipped to its own 48px square.
                 .child(
                     div()
-                        .id(id.clone())
-                        .on_hover(cx.listener({
-                            let key = hover_key.clone();
-                            move |this, hovered: &bool, _, cx| this.rail_hover(&key, *hovered, cx)
-                        }))
-                        .tip_label(name.clone(), Perch::Right)
                         .relative()
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .flex_none()
                         .size(px(48.))
-                        .rounded_full()
-                        .bg(if active {
-                            theme.primary
-                        } else {
-                            theme.secondary
-                        })
-                        .text_color(if active {
-                            theme.primary_foreground
-                        } else {
-                            theme.foreground
-                        })
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
                         .child(
                             div()
+                                .id(id.clone())
+                                .on_hover(cx.listener({
+                                    let key = hover_key.clone();
+                                    move |this, hovered: &bool, _, cx| {
+                                        this.rail_hover(&key, *hovered, cx)
+                                    }
+                                }))
+                                .tip_label(name.clone(), Perch::Right)
+                                .relative()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .size_full()
-                                .overflow_hidden()
+                                .size(px(48.))
                                 .rounded_full()
-                                .child(content),
+                                .bg(if active {
+                                    theme.primary
+                                } else {
+                                    theme.secondary
+                                })
+                                .text_color(if active {
+                                    theme.primary_foreground
+                                } else {
+                                    theme.foreground
+                                })
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .cursor_pointer()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .size_full()
+                                        .overflow_hidden()
+                                        .rounded_full()
+                                        .child(content),
+                                )
+                                .when_some(room, |icon, room| {
+                                    let target = room.clone();
+                                    let hover_target = room.clone();
+                                    icon.on_drag(
+                                        rail_groups::DraggedRoom {
+                                            room,
+                                            name: name.to_string(),
+                                        },
+                                        |dragged, _, _, cx| cx.new(|_| dragged.clone()),
+                                    )
+                                    .on_drag_move(cx.listener({
+                                        let key = hover_key.clone();
+                                        move |this,
+                                              event: &gpui::DragMoveEvent<
+                                            rail_groups::DraggedRoom,
+                                        >,
+                                              _,
+                                              cx| {
+                                            let over = drag_visible
+                                                && event.bounds.contains(&event.event.position)
+                                                && event.drag(cx).room != hover_target;
+                                            this.rail_hover(&key, over, cx);
+                                        }
+                                    }))
+                                    .on_drop(cx.listener({
+                                        let target = target.clone();
+                                        move |this, dragged: &rail_groups::DraggedRoom, _, cx| {
+                                            if this
+                                                .rail_groups
+                                                .combine(dragged.room.clone(), target.clone())
+                                            {
+                                                this.save_rail_groups(cx);
+                                            }
+                                        }
+                                    }))
+                                })
+                                .on_click(press)
+                                .with_spring(
+                                    SharedString::from(format!("{id}-hover")),
+                                    SpringAnimation::new(ui::Springs::RESPONSIVE).to(if hovered {
+                                        1.
+                                    } else {
+                                        0.
+                                    }),
+                                    move |icon, amount| {
+                                        let amount = amount.clamp(0., 1.);
+                                        icon.rounded(px(24. - 8. * amount))
+                                            .bg(ui::motion::mix(background, theme.primary, amount))
+                                            .text_color(ui::motion::mix(
+                                                foreground,
+                                                theme.primary_foreground,
+                                                amount,
+                                            ))
+                                            .layer_scale(1. + 0.04 * amount)
+                                    },
+                                ),
                         )
-                        .when(count > 0, |item| {
-                            item.child(
-                                unread::badge(count, cx)
-                                    .absolute()
-                                    .right(px(-5.))
-                                    .bottom(px(-3.))
-                                    .border_2()
-                                    .border_color(theme.sidebar),
-                            )
-                        })
-                        .when_some(room, |icon, room| {
-                            let target = room.clone();
-                            let hover_target = room.clone();
-                            icon.on_drag(
-                                rail_groups::DraggedRoom {
-                                    room,
-                                    name: name.to_string(),
-                                },
-                                |dragged, _, _, cx| cx.new(|_| dragged.clone()),
-                            )
-                            .on_drag_move(cx.listener({
-                                let key = hover_key.clone();
-                                move |this,
-                                      event: &gpui::DragMoveEvent<rail_groups::DraggedRoom>,
-                                      _,
-                                      cx| {
-                                    let over = drag_visible
-                                        && event.bounds.contains(&event.event.position)
-                                        && event.drag(cx).room != hover_target;
-                                    this.rail_hover(&key, over, cx);
-                                }
-                            }))
-                            .on_drop(cx.listener({
-                                let target = target.clone();
-                                move |this, dragged: &rail_groups::DraggedRoom, _, cx| {
-                                    if this
-                                        .rail_groups
-                                        .combine(dragged.room.clone(), target.clone())
-                                    {
-                                        this.save_rail_groups(cx);
-                                    }
-                                }
-                            }))
-                        })
-                        .on_click(press)
-                        .with_spring(
-                            SharedString::from(format!("{id}-hover")),
-                            SpringAnimation::new(ui::Springs::RESPONSIVE).to(if hovered {
-                                1.
-                            } else {
-                                0.
-                            }),
-                            move |icon, amount| {
-                                let amount = amount.clamp(0., 1.);
-                                icon.rounded(px(24. - 8. * amount))
-                                    .bg(ui::motion::mix(background, theme.primary, amount))
-                                    .text_color(ui::motion::mix(
-                                        foreground,
-                                        theme.primary_foreground,
-                                        amount,
-                                    ))
-                                    .layer_scale(1. + 0.04 * amount)
-                            },
-                        ),
+                        .when(count > 0, |slot| slot.child(unread::rail_badge(count, cx))),
                 )
         };
 

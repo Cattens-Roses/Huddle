@@ -44,13 +44,29 @@ pub(super) fn badge(count: u64, cx: &App) -> Div {
         .justify_center()
         .min_w(px(18.))
         .h(px(18.))
-        .px(px(5.))
+        // A single digit sits in a true circle; longer counts grow into a pill.
+        .px(px(if count < 10 { 0. } else { 5. }))
         .rounded_full()
         .bg(cx.theme().danger)
         .text_color(cx.theme().danger_foreground)
         .text_size(px(11.))
+        .line_height(px(18.))
         .font_weight(FontWeight::BOLD)
         .child(count.to_string())
+}
+
+/// The badge pinned to the corner of a rail icon, inside a ring of the rail's
+/// colour that cuts it out of the icon. The ring wraps the badge instead of
+/// being its border, so it never squeezes the count.
+pub(super) fn rail_badge(count: u64, cx: &App) -> Div {
+    div()
+        .absolute()
+        .right(px(-4.))
+        .bottom(px(-4.))
+        .p(px(3.))
+        .rounded_full()
+        .bg(cx.theme().sidebar)
+        .child(badge(count, cx))
 }
 
 #[cfg(test)]
