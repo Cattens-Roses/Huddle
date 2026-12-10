@@ -27,8 +27,6 @@ const TEXT_TINT: f32 = 0.12;
 const MAX_WASH_SATURATION: f32 = 0.7;
 const MIN_ACCENT_SATURATION: f32 = 0.6;
 const MAX_ACCENT_SATURATION: f32 = 0.85;
-/// Below this saturation a primary reads as grey and lends no accent hue.
-const NEUTRAL_SATURATION: f32 = 0.15;
 /// Art lighter than this wears a dark control and art darker than it a light
 /// one, which is the whole of what tells a white sleeve from a black one.
 const NEUTRAL_PIVOT: f32 = 0.5;
@@ -813,25 +811,6 @@ impl Theme {
                 false => 0.42,
             },
             a: 1.,
-        }
-    }
-
-    /// The colour that marks links, the current place and the main action. A theme
-    /// whose primary carries a hue uses it as is; a neutral one (black or white
-    /// primary) borrows the hue of its selection, so it still has one colour to
-    /// point with instead of only greys.
-    pub fn accent_color(&self) -> Hsla {
-        match self.primary.s >= NEUTRAL_SATURATION {
-            true => self.primary,
-            false => self.primary_of(self.selection),
-        }
-    }
-
-    /// The fill `accent_color` lifts to on hover.
-    pub fn accent_hover(&self) -> Hsla {
-        match self.primary.s >= NEUTRAL_SATURATION {
-            true => self.primary_hover,
-            false => self.primary_hover_of(self.selection),
         }
     }
 

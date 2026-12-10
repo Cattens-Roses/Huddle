@@ -4354,11 +4354,7 @@ impl MatrixClient {
                         .left_0()
                         .w(px(4.))
                         .rounded_r(px(4.))
-                        .bg(if active {
-                            theme.accent_color()
-                        } else {
-                            theme.foreground
-                        })
+                        .bg(theme.foreground)
                         .motion(
                             SharedString::from(format!(
                                 "rail-mark-{id}-{}-{}",
@@ -4767,7 +4763,7 @@ impl MatrixClient {
             })
             .when_else(
                 active,
-                |row| row.bg(theme.accent_color().opacity(0.16)),
+                |row| row.bg(theme.sidebar_accent),
                 |row| {
                     row.hover(|style| style.bg(theme.secondary_hover).text_color(theme.foreground))
                 },
@@ -7629,7 +7625,6 @@ impl MatrixClient {
                                     "send-thread"
                                 })
                                 .primary()
-                                .fill(theme.accent_color(), theme.accent_hover())
                                 .small()
                                 .label(if editing { "Save" } else { "Send" })
                                 .on_click(cx.listener(
