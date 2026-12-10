@@ -1,19 +1,4 @@
 Package: huddle
-Version: 1:0.42.2~beta.74.1.geb07958-1
-Architecture: amd64
-Maintainer: Huddle <hdmain@users.noreply.github.com>
-Depends: libasound2, libc6, libgcc-s1, libstdc++6, libfontconfig1, libfreetype6, libx11-6, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libvulkan1, libgtk-3-0, libwebkit2gtk-4.1-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0
-Filename: pool/main/huddle_0.42.2~beta.74.1.geb07958-1_amd64.deb
-Size: 30738488
-MD5sum: 0cefa9eba74d178844f33a43406b79d5
-SHA1: 0cc5482c635501461cf8998f58595dcb22e69fc5
-SHA256: 536d10546812b214d8e0800782408d9c9384fafffe6ec2f3f6cdee825161c913
-Section: net
-Priority: optional
-Description: Matrix chat client
- A desktop Matrix client.
-
-Package: huddle
 Version: 1:0.42.2~beta.75.1.g15e4881-1
 Architecture: amd64
 Maintainer: Huddle <hdmain@users.noreply.github.com>
@@ -68,6 +53,21 @@ Size: 30815402
 MD5sum: 1b20c598eb4febc09c5967eccd2962f2
 SHA1: 2b652975befff6845207a89f150112eea0a075c8
 SHA256: c2daea9fe925c74553c8b5ba4fb99353185ccdf9aa6e989a48c784bb5c10b17c
+Section: net
+Priority: optional
+Description: Matrix chat client
+ A desktop Matrix client.
+
+Package: huddle
+Version: 1:0.42.2~beta.85.1.gf0b239c-1
+Architecture: amd64
+Maintainer: Huddle <hdmain@users.noreply.github.com>
+Depends: libasound2, libc6, libgcc-s1, libstdc++6, libfontconfig1, libfreetype6, libx11-6, libxcb1, libxcursor1, libxi6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libwayland-cursor0, libwayland-egl1, libvulkan1, libgtk-3-0, libwebkit2gtk-4.1-0, libjavascriptcoregtk-4.1-0, libsoup-3.0-0
+Filename: pool/main/huddle_0.42.2~beta.85.1.gf0b239c-1_amd64.deb
+Size: 30853838
+MD5sum: a267a3e910e8bb46795421644d669372
+SHA1: de30366d2da38bee3541a1c943d4d1bc16d942cc
+SHA256: 7d0ca6551d6b75afed06d25c933ce7b324b11711315c18fdf389ea4d6669bda7
 Section: net
 Priority: optional
 Description: Matrix chat client
