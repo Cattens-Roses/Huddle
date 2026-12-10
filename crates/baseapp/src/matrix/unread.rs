@@ -42,17 +42,21 @@ pub(super) fn badge(count: u64, cx: &App) -> Div {
         .flex_none()
         .items_center()
         .justify_center()
-        .min_w(px(18.))
-        .h(px(18.))
+        .min_w(px(16.))
+        .h(px(16.))
         // A single digit sits in a true circle; longer counts grow into a pill.
-        .px(px(if count < 10 { 0. } else { 5. }))
+        .px(px(if count < 10 { 0. } else { 4. }))
         .rounded_full()
         .bg(cx.theme().danger)
         .text_color(cx.theme().danger_foreground)
-        .text_size(px(11.))
-        .line_height(px(18.))
+        .text_size(px(10.))
+        .line_height(px(16.))
         .font_weight(FontWeight::BOLD)
-        .child(count.to_string())
+        .child(
+            // Digits have no descenders, so the line box leaves them sitting low;
+            // lift them to the optical centre of the circle.
+            div().relative().top(px(-1.)).child(count.to_string()),
+        )
 }
 
 /// The badge pinned to the corner of a rail icon, inside a ring of the rail's
@@ -61,9 +65,9 @@ pub(super) fn badge(count: u64, cx: &App) -> Div {
 pub(super) fn rail_badge(count: u64, cx: &App) -> Div {
     div()
         .absolute()
-        .right(px(-4.))
-        .bottom(px(-4.))
-        .p(px(3.))
+        .right(px(-3.))
+        .bottom(px(-3.))
+        .p(px(2.))
         .rounded_full()
         .bg(cx.theme().sidebar)
         .child(badge(count, cx))
