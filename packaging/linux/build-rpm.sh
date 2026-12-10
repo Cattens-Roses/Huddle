@@ -33,6 +33,8 @@ install -m 644 assets/linux/huddle.svg "$stage/usr/share/icons/hicolor/scalable/
 
 cat > "$spec" <<EOF
 Name:           huddle
+# 0.0.1 restarted the numbering below the 0.42.x betas; the epoch keeps it newer.
+Epoch:          1
 Version:        ${rpm_version}
 Release:        1%{?dist}
 Summary:        Matrix chat client

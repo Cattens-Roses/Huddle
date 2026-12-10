@@ -1,8 +1,10 @@
 # Maintainer: Huddle <hdmain@users.noreply.github.com>
 # CI / local binary package. Set HUDDLE_BIN if the binary is not ./huddle.
 pkgname=huddle
-pkgver=${HUDDLE_PKGVER:-0.42.2}
+pkgver=${HUDDLE_PKGVER:-0.0.1}
 pkgrel=1
+# 0.0.1 restarted the numbering below the 0.42.x betas; the epoch keeps it newer.
+epoch=1
 pkgdesc="Native Matrix desktop client"
 arch=('x86_64')
 url="https://github.com/Cattens-Roses/Huddle"

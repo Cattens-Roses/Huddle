@@ -51,13 +51,14 @@ jobs:
           SHORT="${GITHUB_SHA:0:7}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             VER="$BASE"
-            DEB_VER="1:${BASE}-1"
+            # Epoch 2: 0.0.1 restarted the numbering below the 1:0.42.x betas.
+            DEB_VER="2:${BASE}-1"
           else
             # Use -gSHA (not +SHA): '+' breaks some apt/URL clients on GitHub Pages.
             VER="${BASE}-g${SHORT}"
             # Epoch 1 upgrades every legacy -gSHA package. Numeric snapshots
             # increase with each build; ~ keeps them below the tagged release.
-            DEB_VER="1:${BASE}~beta.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT:-1}.g${SHORT}-1"
+            DEB_VER="2:${BASE}~beta.${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT:-1}.g${SHORT}-1"
           fi
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "deb_version=$DEB_VER" >> "$GITHUB_OUTPUT"
@@ -396,6 +397,64 @@ jobs:
             find . -name 'update-manifest*.json' -o -name 'b_*' | head
             exit 1
           fi
+
+  release:
+    name: Publish tagged release
+    if: |
+      always() &&
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.build.result == 'success' &&
+      needs.package-arch.result == 'success'
+    needs: [build, package-arch]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Stage release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp -f artifacts/huddle-linux-deb/*.deb dist/
+          cp -f artifacts/huddle-linux-rpm/*.rpm dist/
+          cp -f artifacts/huddle-linux-appimage/*.AppImage dist/
+          cp -f artifacts/huddle-linux-arch/*.pkg.tar.zst dist/
+          cp -f artifacts/huddle-windows-setup/Huddle-Setup.exe dist/
+          cp -f artifacts/huddle-windows-exe/Huddle.exe dist/
+          ls -lah dist
+
+      - name: Write release notes
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          cat > release-notes.md <<EOF
+          Huddle ${TAG#v}
+
+          ### Packages
+          - Windows: \`Huddle-Setup.exe\` (installer) or \`Huddle.exe\` (portable)
+          - Linux: \`.deb\`, \`.rpm\`, AppImage, Arch \`.pkg.tar.zst\`
+          - Linux package repositories: https://cattens-roses.github.io/Huddle/
+          EOF
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Huddle ${{ github.ref_name }}
+          body_path: release-notes.md
+          generate_release_notes: true
+          prerelease: false
+          make_latest: true
+          files: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.pkg.tar.zst
+            dist/Huddle-Setup.exe
+            dist/Huddle.exe
 
   packages:
     name: Publish package repositories
