@@ -6,6 +6,7 @@ mod media_ui;
 mod media_zoom;
 mod mention_ui;
 mod mentions;
+mod message_search;
 mod photo;
 mod playback;
 mod profile;
@@ -190,6 +191,16 @@ enum Insert {
     Replaced(usize),
     Duplicate,
 }
+
+/// A message a Home search found, with the parts of its body to highlight.
+struct SearchHit<'a> {
+    room: &'a RoomSummary,
+    message: &'a Message,
+    ranges: Vec<std::ops::Range<usize>>,
+}
+
+const SEARCH_TIPS: &str =
+    "Try fewer words, \"an exact phrase\", from:name for one sender or in:name for one conversation.";
 
 #[derive(Default)]
 struct Timeline {
@@ -2121,6 +2132,7 @@ impl MatrixClient {
             self.picker = None;
         }
         self.room = Some(id.clone());
+        self.clear_home_search(cx);
         if self.focused {
             crate::presence::dismiss(id.as_str(), cx);
         }
@@ -5009,10 +5021,11 @@ impl MatrixClient {
                     .collect(),
             ),
         };
-        let query = self.home_search.read(cx).text().trim().to_lowercase();
+        let query = self.home_query(cx);
         let searching = space.is_none() && !query.is_empty();
         let (invites, directs) = if searching {
-            let matches = |room: &&RoomSummary| room.name.to_lowercase().contains(&query);
+            let matches =
+                |room: &&RoomSummary| query.name_matches(&room.name) && query.room_matches(&room.name);
             (
                 invites.into_iter().filter(matches).collect::<Vec<_>>(),
                 directs.into_iter().filter(matches).collect::<Vec<_>>(),
@@ -7199,6 +7212,251 @@ impl MatrixClient {
             .into_any_element()
     }
 
+    fn home_query(&self, cx: &App) -> message_search::Query {
+        message_search::Query::parse(self.home_search.read(cx).text())
+    }
+
+    /// The Home search, while it asks for something and Home is what the sidebar shows.
+    fn searching_home(&self, cx: &App) -> Option<message_search::Query> {
+        if self.space.is_some() {
+            return None;
+        }
+        Some(self.home_query(cx)).filter(|query| !query.is_empty())
+    }
+
+    fn clear_home_search(&self, cx: &mut Context<Self>) {
+        if !self.home_search.read(cx).text().is_empty() {
+            self.home_search
+                .update(cx, |input, cx| input.set_text("", cx));
+        }
+    }
+
+    /// Finds the loaded messages a Home search asks for, newest first.
+    fn search_messages<'a>(
+        &'a self,
+        query: &message_search::Query,
+    ) -> (Vec<SearchHit<'a>>, usize) {
+        let mut hits = Vec::new();
+        let mut searched = 0;
+        for room in self
+            .rooms
+            .iter()
+            .filter(|room| !room.invite && room.kind != RoomKind::Space)
+        {
+            let Some(timeline) = self.timelines.get(&room.id) else {
+                continue;
+            };
+            searched += 1;
+            if !query.room_matches(&room.name) {
+                continue;
+            }
+            let messages = timeline
+                .messages
+                .iter()
+                .chain(timeline.threads.values().flatten());
+            for message in messages {
+                if message.kind == MessageKind::Encrypted
+                    || !query.sender_matches(&message.sender_name, message.sender.as_str())
+                {
+                    continue;
+                }
+                if let Some(ranges) = query.body_matches(&message.body) {
+                    hits.push(SearchHit {
+                        room,
+                        message,
+                        ranges,
+                    });
+                }
+            }
+        }
+        hits.sort_by(|a, b| b.message.timestamp.cmp(&a.message.timestamp));
+        (hits, searched)
+    }
+
+    fn open_search_hit(
+        &mut self,
+        room: OwnedRoomId,
+        event: Option<OwnedEventId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reveal(room.clone(), Some(window), cx);
+        let place = event
+            .as_deref()
+            .and_then(|event| self.timelines.get(&room)?.locate(event));
+        match place {
+            Some(Place::Main(index)) => self.list.scroll_to_reveal_item(index),
+            Some(Place::Thread(root, _)) => self.open_thread(root, window, cx),
+            None => {}
+        }
+        cx.notify();
+    }
+
+    fn render_message_search(
+        &self,
+        query: &message_search::Query,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = *cx.theme();
+        let (hits, searched) = self.search_messages(query);
+        let total = hits.len();
+        let summary = match total {
+            0 => "No messages found".to_owned(),
+            1 => "1 message".to_owned(),
+            n if n > message_search::LIMIT => {
+                format!("Newest {} of {n} messages", message_search::LIMIT)
+            }
+            n => format!("{n} messages"),
+        };
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(48.))
+            .px_4()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(icon("icons/search.svg", px(16.), theme.muted_foreground))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::BOLD)
+                    .child(summary),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .child(format!("in {searched} loaded conversations")),
+            );
+
+        let mark = gpui::HighlightStyle {
+            color: Some(theme.primary_foreground),
+            background_color: Some(theme.primary.opacity(0.85)),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        let rows = hits
+            .into_iter()
+            .take(message_search::LIMIT)
+            .enumerate()
+            .map(|(index, hit)| {
+                let (text, ranges) = message_search::snippet(&hit.message.body, &hit.ranges);
+                let highlights = ranges.into_iter().map(|range| (range, mark)).collect::<Vec<_>>();
+                let room = hit.room.id.clone();
+                let event = hit.message.id.clone();
+                let thread = hit.message.thread.is_some();
+                div()
+                    .id(("search-hit", index))
+                    .flex()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded(theme.radius)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.secondary_hover))
+                    .child(self.face(
+                        hit.message.sender.as_str(),
+                        &hit.message.sender_name,
+                        hit.message.avatar.as_ref(),
+                        px(32.),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_baseline()
+                                    .gap_2()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(hit.message.sender_name.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground)
+                                            .child(if thread {
+                                                format!("{} · thread", hit.room.name)
+                                            } else {
+                                                hit.room.name.clone()
+                                            }),
+                                    )
+                                    .child(div().flex_1())
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(theme.text(Text::Small))
+                                            .text_color(theme.muted_foreground)
+                                            .child(stamp(hit.message.timestamp)),
+                                    ),
+                            )
+                            .child(
+                                div().text_color(theme.foreground).child(
+                                    gpui::StyledText::new(SharedString::from(text))
+                                        .with_highlights(highlights),
+                                ),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_search_hit(room.clone(), event.clone(), window, cx);
+                    }))
+            });
+
+        let body = div()
+            .id("message-search-results")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .p_2()
+            .gap_0p5()
+            .overflow_y_scroll()
+            .children(rows)
+            .when(total == 0, |list| {
+                list.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .mt_8()
+                        .px_4()
+                        .items_center()
+                        .text_color(theme.muted_foreground)
+                        .child("No loaded messages match your search.")
+                        .child(
+                            div()
+                                .text_size(theme.text(Text::Small))
+                                .child(SEARCH_TIPS),
+                        ),
+                )
+            });
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
     fn render_welcome(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let name = self.me.as_ref().map_or("there", |me| me.name.as_str());
@@ -8906,9 +9164,10 @@ impl Render for MatrixClient {
                                 CHANNELS,
                                 false,
                             ))
-                            .child(match room {
-                                Some(room) => self.render_chat(&room, window, cx),
-                                None => self.render_welcome(cx),
+                            .child(match (self.searching_home(cx), room) {
+                                (Some(query), _) => self.render_message_search(&query, cx),
+                                (None, Some(room)) => self.render_chat(&room, window, cx),
+                                (None, None) => self.render_welcome(cx),
                             })
                             .when_some(self.dialog, |layout, dialog| {
                                 layout.child(self.render_dialog(dialog, cx))
