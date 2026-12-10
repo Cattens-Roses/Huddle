@@ -523,6 +523,7 @@ pub struct MatrixClient {
     draft: Entity<Input>,
     thread_draft: Entity<Input>,
     field: Entity<Input>,
+    home_search: Entity<Input>,
     profile_name: Entity<Input>,
     profile: profile::Panel,
     public_profiles: Cache<profile::Public>,
@@ -699,6 +700,13 @@ impl MatrixClient {
                     .proofreading()
             }),
             field: cx.new(|cx| Input::new("huddle-join-hint", cx)),
+            home_search: cx.new(|cx| {
+                Input::new("huddle-search-hint", cx)
+                    .icon("icons/search.svg")
+                    .compact()
+                    .clearable()
+                    .blurred()
+            }),
             profile_name: cx.new(|cx| Input::new("huddle-profile-hint", cx)),
             profile: profile::Panel::new(cx),
             public_profiles: Cache::new(512 * 1024, 128, profile::Public::bytes),
@@ -729,6 +737,8 @@ impl MatrixClient {
         App::on_action(cx, move |_: &Copy, cx: &mut App| {
             this.update(cx, |this, cx| this.copy_mark(cx)).ok();
         });
+        cx.observe(&client.home_search, |_, _, cx| cx.notify())
+            .detach();
         cx.on_release(|this, cx| {
             this.media.get_mut().clear();
             this.release_retired_images(cx);
@@ -4999,6 +5009,19 @@ impl MatrixClient {
                     .collect(),
             ),
         };
+        let query = self.home_search.read(cx).text().trim().to_lowercase();
+        let searching = space.is_none() && !query.is_empty();
+        let (invites, directs) = if searching {
+            let matches = |room: &&RoomSummary| room.name.to_lowercase().contains(&query);
+            (
+                invites.into_iter().filter(matches).collect::<Vec<_>>(),
+                directs.into_iter().filter(matches).collect::<Vec<_>>(),
+            )
+        } else {
+            (invites, directs)
+        };
+        let no_directs = searching && directs.is_empty();
+        let no_matches = no_directs && invites.is_empty();
         let title = space.map_or_else(|| "Home".to_owned(), |space| space.name.clone());
         let parent = space.and_then(|space| self.space_trail.parent(&self.rooms, &space.id));
         let unjoined = space
@@ -5026,6 +5049,7 @@ impl MatrixClient {
             .min_h_0()
             .px_2()
             .pb_3()
+            .when(space.is_none(), |list| list.pt(px(44.)))
             .overflow_y_scroll();
         if !invites.is_empty() {
             list = list.child(self.section("INVITES", None, cx)).child(
@@ -5089,7 +5113,7 @@ impl MatrixClient {
                     }));
             }
         }
-        if space.is_none() {
+        if space.is_none() && !no_directs {
             list = list
                 .child(self.section("DIRECT MESSAGES", Some(Dialog::Talk), cx))
                 .children(
@@ -5110,7 +5134,37 @@ impl MatrixClient {
                         None => "Nothing here yet. Use the + buttons to join a room or message a friend.",
                     }),
             );
+        } else if no_matches {
+            list = list.child(
+                div()
+                    .mt_4()
+                    .px_2()
+                    .text_size(theme.text(Text::Small))
+                    .text_color(theme.muted_foreground)
+                    .child("No conversations match your search."),
+            );
         }
+        // Home floats its search over the list, so rows scroll under the frosted field.
+        let list = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(list)
+            .when(space.is_none(), |panel| {
+                panel.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .px_2()
+                        .pt_2()
+                        .child(self.home_search.clone()),
+                )
+            });
 
         let direction = if self.space_backwards { -1. } else { 1. };
         let transition_id =
