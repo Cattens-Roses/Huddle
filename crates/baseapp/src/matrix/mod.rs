@@ -5780,10 +5780,10 @@ impl MatrixClient {
                         )
                         .child(message_metadata(theme).child(match pending {
                             true => "Sending…".to_owned(),
-                            false => stamp(message.timestamp),
-                        })),
                             // The main timeline already shows day dividers, so the time is enough.
                             false if spot == Spot::Main => clock(message.timestamp),
+                            false => stamp(message.timestamp),
+                        })),
                 )
             })
             .child(body)
@@ -7629,9 +7629,9 @@ impl MatrixClient {
                                     "send-thread"
                                 })
                                 .primary()
+                                .fill(theme.accent_color(), theme.accent_hover())
                                 .small()
                                 .label(if editing { "Save" } else { "Send" })
-                                .fill(theme.accent_color(), theme.accent_hover())
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| this.send(spot, window, cx),
                                 )),
