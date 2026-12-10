@@ -530,7 +530,7 @@ fn render_line(
     cx: &App,
 ) -> AnyElement {
     let theme = *cx.theme();
-    let link_color = theme.primary;
+    let link_color = theme.accent_color();
     let mut highlights = Vec::new();
     let mut code = Vec::new();
     let mut clickable = Vec::new();
