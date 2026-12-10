@@ -2463,10 +2463,7 @@ async fn space_child_routes(
         .collect();
     // Keep the order the space's admins chose, as the Matrix spec defines it.
     children.sort_by(|a, b| a.0.cmp(&b.0));
-    children
-        .into_iter()
-        .map(|(_, id, via)| (id, via))
-        .collect()
+    children.into_iter().map(|(_, id, via)| (id, via)).collect()
 }
 
 /// Space discovery includes metadata for children without joining them. Keep
