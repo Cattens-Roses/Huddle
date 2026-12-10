@@ -5778,6 +5778,8 @@ impl MatrixClient {
                             true => "Sending…".to_owned(),
                             false => stamp(message.timestamp),
                         })),
+                            // The main timeline already shows day dividers, so the time is enough.
+                            false if spot == Spot::Main => clock(message.timestamp),
                 )
             })
             .child(body)
@@ -5804,7 +5806,7 @@ impl MatrixClient {
             .when_else(
                 grouped,
                 |row| {
-                    row.py(px(2.)).child(
+                    row.py(px(1.)).child(
                         div()
                             .flex()
                             .justify_end()
