@@ -2443,17 +2443,29 @@ async fn space_child_routes(
     else {
         return Vec::new();
     };
-    events
+    let mut children: Vec<_> = events
         .into_iter()
         .filter_map(|event| match event {
             RawSyncOrStrippedState::Sync(raw) => match raw.deserialize().ok()? {
-                SyncStateEvent::Original(event) if !event.content.via.is_empty() => {
-                    Some((event.state_key, event.content.via))
-                }
+                SyncStateEvent::Original(event) if !event.content.via.is_empty() => Some((
+                    super::spaces::ChildOrder::new(
+                        event.content.order.as_ref().map(|order| order.as_str()),
+                        event.origin_server_ts.get().into(),
+                        event.state_key.as_str(),
+                    ),
+                    event.state_key,
+                    event.content.via,
+                )),
                 _ => None,
             },
             RawSyncOrStrippedState::Stripped(_) => None,
         })
+        .collect();
+    // Keep the order the space's admins chose, as the Matrix spec defines it.
+    children.sort_by(|a, b| a.0.cmp(&b.0));
+    children
+        .into_iter()
+        .map(|(_, id, via)| (id, via))
         .collect()
 }
 

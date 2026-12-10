@@ -17,11 +17,40 @@ pub(super) fn linked_name(
         .unwrap_or_else(|| id.to_string())
 }
 
+/// The joined children of a space, in the order the space lists them.
 pub(super) fn children<'a>(rooms: &'a [RoomSummary], parent: &RoomSummary) -> Vec<&'a RoomSummary> {
-    rooms
+    let mut children: Vec<_> = rooms
         .iter()
         .filter(|room| !room.invite && room.id != parent.id && parent.children.contains(&room.id))
-        .collect()
+        .collect();
+    children.sort_by_key(|room| parent.children.iter().position(|id| id == &room.id));
+    children
+}
+
+/// Where a child sits in its space, per the Matrix spec: children with a valid `order`
+/// come first, compared as strings; the rest follow by when they were added; the room
+/// ID breaks ties.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ChildOrder {
+    /// `None` sorts after every `Some`, so it is stored inverted.
+    unordered: bool,
+    order: String,
+    added: u64,
+    id: String,
+}
+
+impl ChildOrder {
+    pub fn new(order: Option<&str>, added: u64, id: &str) -> Self {
+        let order = order.filter(|order| {
+            order.len() <= 50 && order.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
+        });
+        Self {
+            unordered: order.is_none(),
+            order: order.unwrap_or_default().to_owned(),
+            added,
+            id: id.to_owned(),
+        }
+    }
 }
 
 fn joined_space<'a>(rooms: &'a [RoomSummary], id: &OwnedRoomId) -> Option<&'a RoomSummary> {
@@ -140,6 +169,37 @@ mod tests {
             encrypted: false,
             members: 2,
         }
+    }
+
+    #[test]
+    fn child_order_follows_the_spec() {
+        let mut children = vec![
+            ("late", ChildOrder::new(None, 30, "!late")),
+            ("early", ChildOrder::new(None, 10, "!early")),
+            ("b", ChildOrder::new(Some("b"), 50, "!b")),
+            ("a", ChildOrder::new(Some("a"), 90, "!a")),
+            ("tie", ChildOrder::new(Some("a"), 90, "!0")),
+            ("bad", ChildOrder::new(Some("zażółć"), 20, "!bad")),
+        ];
+        children.sort_by(|a, b| a.1.cmp(&b.1));
+        let names: Vec<_> = children.iter().map(|(name, _)| *name).collect();
+        assert_eq!(names, vec!["tie", "a", "b", "early", "bad", "late"]);
+    }
+
+    #[test]
+    fn children_follow_the_space_order() {
+        let space = room("space", RoomKind::Space, &["c", "a", "b"]);
+        let rooms = vec![
+            room("a", RoomKind::Room, &[]),
+            room("b", RoomKind::Room, &[]),
+            room("c", RoomKind::Room, &[]),
+            space.clone(),
+        ];
+        let names: Vec<_> = children(&rooms, &space)
+            .into_iter()
+            .map(|room| room.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["c", "a", "b"]);
     }
 
     #[test]
