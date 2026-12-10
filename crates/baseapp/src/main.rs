@@ -1573,21 +1573,27 @@ impl Render for Huddle {
                             }))
                     }))
                     .into_any_element();
-                let search_depth =
-                    Picker::new("search-depth", &self.popovers, self.search_depth.to_string())
-                        .width(Picker::NARROW)
-                        .items(SEARCH_DEPTHS.into_iter().map(|depth| {
-                            MenuItem::new(SharedString::from(format!("search-depth-{depth}")), depth.to_string())
-                                .selected(depth == self.search_depth)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.search_depth = depth;
-                                    this.matrix
-                                        .update(cx, |matrix, _| matrix.set_search_depth(depth));
-                                    this.save();
-                                    cx.notify();
-                                }))
-                        }))
-                        .into_any_element();
+                let search_depth = Picker::new(
+                    "search-depth",
+                    &self.popovers,
+                    self.search_depth.to_string(),
+                )
+                .width(Picker::NARROW)
+                .items(SEARCH_DEPTHS.into_iter().map(|depth| {
+                    MenuItem::new(
+                        SharedString::from(format!("search-depth-{depth}")),
+                        depth.to_string(),
+                    )
+                    .selected(depth == self.search_depth)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.search_depth = depth;
+                        this.matrix
+                            .update(cx, |matrix, _| matrix.set_search_depth(depth));
+                        this.save();
+                        cx.notify();
+                    }))
+                }))
+                .into_any_element();
                 let font = div()
                     .flex()
                     .items_center()

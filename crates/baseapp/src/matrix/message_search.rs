@@ -28,9 +28,11 @@ impl Query {
         let mut query = Self::default();
         let mut rest = text.trim_start();
         while !rest.is_empty() {
-            let filter = [("from:", 0), ("in:", 1)].into_iter().find_map(|(prefix, kind)| {
-                strip_prefix_folded(rest, prefix).map(|tail| (kind, tail.trim_start()))
-            });
+            let filter = [("from:", 0), ("in:", 1)]
+                .into_iter()
+                .find_map(|(prefix, kind)| {
+                    strip_prefix_folded(rest, prefix).map(|tail| (kind, tail.trim_start()))
+                });
             let (into, from) = match filter {
                 Some((0, tail)) => (Some(&mut query.from), tail),
                 Some((_, tail)) => (Some(&mut query.rooms), tail),

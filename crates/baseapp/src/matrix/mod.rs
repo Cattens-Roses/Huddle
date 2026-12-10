@@ -26,9 +26,9 @@ use crate::notifications::NotificationPreferences;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDate, TimeZone as _};
@@ -50,8 +50,8 @@ use ui::{
 };
 
 use backend::{
-    Answer, Command, Event, Member, Message, MessageKind, Picture, Reaction, Recovery, RoomKind,
-    FillRoom, RoomSummary, Step, Update, Verify,
+    Answer, Command, Event, FillRoom, Member, Message, MessageKind, Picture, Reaction, Recovery,
+    RoomKind, RoomSummary, Step, Update, Verify,
 };
 use rich::OnLink;
 
@@ -203,8 +203,7 @@ struct SearchHit<'a> {
 /// How many recent messages a Home search loads from each conversation by default.
 pub const DEFAULT_SEARCH_DEPTH: usize = 800;
 
-const SEARCH_TIPS: &str =
-    "Try fewer words, \"an exact phrase\", from:name for one sender or in:name for one conversation.";
+const SEARCH_TIPS: &str = "Try fewer words, \"an exact phrase\", from:name for one sender or in:name for one conversation.";
 
 #[derive(Default)]
 struct Timeline {
@@ -5107,8 +5106,9 @@ impl MatrixClient {
         let query = self.home_query(cx);
         let searching = space.is_none() && !query.is_empty();
         let (invites, directs) = if searching {
-            let matches =
-                |room: &&RoomSummary| query.name_matches(&room.name) && query.room_matches(&room.name);
+            let matches = |room: &&RoomSummary| {
+                query.name_matches(&room.name) && query.room_matches(&room.name)
+            };
             (
                 invites.into_iter().filter(matches).collect::<Vec<_>>(),
                 directs.into_iter().filter(matches).collect::<Vec<_>>(),
@@ -7315,10 +7315,7 @@ impl MatrixClient {
     }
 
     /// Finds the loaded messages a Home search asks for, newest first.
-    fn search_messages<'a>(
-        &'a self,
-        query: &message_search::Query,
-    ) -> (Vec<SearchHit<'a>>, usize) {
+    fn search_messages<'a>(&'a self, query: &message_search::Query) -> (Vec<SearchHit<'a>>, usize) {
         let mut hits = Vec::new();
         let mut searched = 0;
         for room in self
@@ -7432,7 +7429,10 @@ impl MatrixClient {
             .enumerate()
             .map(|(index, hit)| {
                 let (text, ranges) = message_search::snippet(&hit.message.body, &hit.ranges);
-                let highlights = ranges.into_iter().map(|range| (range, mark)).collect::<Vec<_>>();
+                let highlights = ranges
+                    .into_iter()
+                    .map(|range| (range, mark))
+                    .collect::<Vec<_>>();
                 let room = hit.room.id.clone();
                 let event = hit.message.id.clone();
                 let thread = hit.message.thread.is_some();
@@ -7528,11 +7528,7 @@ impl MatrixClient {
                         } else {
                             "No matches yet. Still loading history…"
                         })
-                        .child(
-                            div()
-                                .text_size(theme.text(Text::Small))
-                                .child(SEARCH_TIPS),
-                        ),
+                        .child(div().text_size(theme.text(Text::Small)).child(SEARCH_TIPS)),
                 )
             });
 
