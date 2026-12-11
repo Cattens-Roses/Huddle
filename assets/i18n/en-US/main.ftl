@@ -908,6 +908,7 @@ huddle-call = Start a voice call
 huddle-video = Start a video call
 huddle-settings = Appearance settings
 huddle-sign-out = Sign out
+huddle-accounts = Switch account
 huddle-confirm-hint = Type the password again
 huddle-code-hint = Invite code
 huddle-email-hint = you@example.com

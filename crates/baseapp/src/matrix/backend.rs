@@ -279,6 +279,7 @@ pub enum Command {
     Answer(Answer),
     CancelSignUp,
     SignOut,
+    SwitchAccount(OwnedUserId),
     Open {
         room: OwnedRoomId,
         history: bool,
@@ -430,6 +431,8 @@ pub enum Update {
         error: Option<String>,
     },
     SignedOut,
+    /// Every account saved on this device.
+    Accounts(Vec<OwnedUserId>),
     SigningIn,
     SignInFailed(String),
     SignUp(Step),
@@ -561,15 +564,118 @@ fn fresh_store() -> String {
     format!("store-{}", chrono::Utc::now().timestamp_millis())
 }
 
-/// Removes the saved session and every local store, so the next account starts clean.
-fn forget() {
+/// Every account saved on this device, and which one is open.
+#[derive(Default, Serialize, Deserialize)]
+struct Accounts {
+    #[serde(default)]
+    active: Option<OwnedUserId>,
+    #[serde(default)]
+    saved: Vec<Saved>,
+}
+
+impl Saved {
+    fn user(&self) -> &UserId {
+        &self.session.meta.user_id
+    }
+
+    fn store_name(&self) -> String {
+        self.store.clone().unwrap_or_else(|| "store".to_owned())
+    }
+}
+
+impl Accounts {
+    fn users(&self) -> Vec<OwnedUserId> {
+        self.saved.iter().map(|saved| saved.user().to_owned()).collect()
+    }
+
+    fn take(&mut self, user: &UserId) -> Option<Saved> {
+        let index = self.saved.iter().position(|saved| saved.user() == user)?;
+        Some(self.saved.remove(index))
+    }
+
+    fn open(&self, user: &UserId) -> Option<&Saved> {
+        self.saved.iter().find(|saved| saved.user() == user)
+    }
+
+    /// The account to fall back on when `active` is missing or gone.
+    fn current(&self) -> Option<&Saved> {
+        self.active
+            .as_deref()
+            .and_then(|user| self.open(user))
+            .or_else(|| self.saved.first())
+    }
+}
+
+fn accounts_path() -> Option<PathBuf> {
+    home().map(|home| home.join("accounts.json"))
+}
+
+fn load_accounts() -> Accounts {
+    if let Some(accounts) = accounts_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|json| serde_json::from_str(&json).ok())
+    {
+        return accounts;
+    }
+    // Before several accounts were supported, one session lived in session.json.
+    let Some(saved) = session_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|json| serde_json::from_str::<Saved>(&json).ok())
+    else {
+        return Accounts::default();
+    };
+    Accounts {
+        active: Some(saved.user().to_owned()),
+        saved: vec![saved],
+    }
+}
+
+fn save_accounts(accounts: &Accounts) -> Result<()> {
+    let path = accounts_path().ok_or_else(|| anyhow!("no data directory"))?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let temporary = path.with_extension("json.tmp");
+    std::fs::write(&temporary, serde_json::to_vec(accounts)?)?;
+    std::fs::rename(&temporary, &path)?;
+    if let Some(old) = session_path() {
+        std::fs::remove_file(old).ok();
+    }
+    Ok(())
+}
+
+fn remove_store(name: &str) {
+    if let Ok(path) = store_path(name) {
+        std::fs::remove_dir_all(path).ok();
+    }
+}
+
+/// Removes one account and its local store, leaving the others alone.
+fn forget(user: &UserId) -> Accounts {
+    let mut accounts = load_accounts();
+    if let Some(saved) = accounts.take(user) {
+        remove_store(&saved.store_name());
+    }
+    if accounts.active.as_deref() == Some(user) {
+        accounts.active = accounts.saved.first().map(|saved| saved.user().to_owned());
+    }
+    if let Err(error) = save_accounts(&accounts) {
+        log::warn!("matrix: could not save the account list: {error:#}");
+    }
+    accounts
+}
+
+/// Removes stores no saved account uses, such as ones left by a sign-in that never finished.
+fn sweep() {
     let Some(home) = home() else { return };
-    std::fs::remove_file(home.join("session.json")).ok();
+    let accounts = load_accounts();
+    let used: Vec<String> = accounts.saved.iter().map(Saved::store_name).collect();
     let Ok(entries) = std::fs::read_dir(&home) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with("store") {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with("store") && !used.contains(&name) {
             std::fs::remove_dir_all(entry.path()).ok();
         }
     }
@@ -593,13 +699,16 @@ fn persist(client: &Client, store: &str) -> Result<()> {
         session,
         store: Some(store.to_owned()),
     };
-    if let Some(path) = session_path() {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(path, serde_json::to_string(&saved)?)?;
+    let mut accounts = load_accounts();
+    // Signing in again replaces the older copy of the same account.
+    if let Some(older) = accounts.take(saved.user())
+        && older.store_name() != store
+    {
+        remove_store(&older.store_name());
     }
-    Ok(())
+    accounts.active = Some(saved.user().to_owned());
+    accounts.saved.push(saved);
+    save_accounts(&accounts)
 }
 
 #[derive(Default)]
@@ -705,6 +814,7 @@ impl Worker {
                 }
                 Command::CancelSignUp => self.signup = None,
                 Command::SignOut => self.sign_out().await,
+                Command::SwitchAccount(user) => self.switch(&user).await,
                 Command::Typing { room, active } => {
                     if let Some(typing) = &self.typing {
                         let _ = typing.send((room, active));
@@ -728,22 +838,71 @@ impl Worker {
     }
 
     async fn restore(&mut self) -> Result<bool> {
-        let Some(path) = session_path() else {
+        sweep();
+        let accounts = load_accounts();
+        let Some(saved) = accounts.current() else {
             return Ok(false);
         };
-        let Ok(json) = std::fs::read_to_string(&path) else {
-            return Ok(false);
-        };
-        let saved: Saved = serde_json::from_str(&json)?;
-        let store = saved.store.unwrap_or_else(|| "store".to_owned());
+        let user = saved.user().to_owned();
+        self.open(&user).await?;
+        Ok(true)
+    }
+
+    /// Opens a saved account and makes it the one used next launch.
+    async fn open(&mut self, user: &UserId) -> Result<()> {
+        let mut accounts = load_accounts();
+        let saved = accounts
+            .open(user)
+            .ok_or_else(|| anyhow!("that account is no longer saved"))?;
         let client = builder()
             .homeserver_url(&saved.homeserver)
-            .sqlite_store(store_path(&store)?, None)
+            .sqlite_store(store_path(&saved.store_name())?, None)
             .build()
             .await?;
-        client.restore_session(saved.session).await?;
+        client.restore_session(saved.session.clone()).await?;
+        accounts.active = Some(user.to_owned());
+        save_accounts(&accounts)?;
         self.begin(client).await;
-        Ok(true)
+        Ok(())
+    }
+
+    /// Stops everything running for the open account without signing it out.
+    fn teardown(&mut self) {
+        self.typing = None;
+        for task in self.tasks.drain(..) {
+            task.abort();
+        }
+        self.shared.calls.end();
+        self.shared.set_request(None);
+        self.shared.set_sas(None);
+        self.client = None;
+    }
+
+    async fn switch(&mut self, user: &UserId) {
+        let current = self.client.as_ref().and_then(Client::user_id);
+        if current == Some(user) || load_accounts().open(user).is_none() {
+            return;
+        }
+        let previous = current.map(UserId::to_owned);
+        self.teardown();
+        post(&self.outbox, Update::SignedOut);
+        post(&self.outbox, Update::SigningIn);
+        if let Err(error) = self.open(user).await {
+            log::warn!("matrix: could not switch accounts: {error:#}");
+            // Fall back to the account that was open, so the app is not left signed out.
+            let fallback = match previous {
+                Some(previous) => self.open(&previous).await.is_ok(),
+                None => false,
+            };
+            if !fallback {
+                post(&self.outbox, Update::SignedOut);
+                post(&self.outbox, Update::Accounts(load_accounts().users()));
+            }
+            post(
+                &self.outbox,
+                Update::Failed("Couldn't switch accounts. Please try again.".into()),
+            );
+        }
     }
 
     async fn sign_in(&mut self, server: &str, username: &str, password: &str) -> Result<()> {
@@ -758,7 +917,6 @@ impl Worker {
             server
         };
 
-        forget();
         let store = fresh_store();
         let client = builder()
             .server_name_or_homeserver_url(server)
@@ -789,7 +947,6 @@ impl Worker {
         };
 
         self.signup = None;
-        forget();
         let store = fresh_store();
         let client = builder()
             .server_name_or_homeserver_url(server)
@@ -925,23 +1082,36 @@ impl Worker {
     }
 
     async fn sign_out(&mut self) {
-        self.typing = None;
-        for task in self.tasks.drain(..) {
-            task.abort();
-        }
-        self.shared.calls.end();
-        self.shared.set_request(None);
-        self.shared.set_sas(None);
-        if let Some(client) = self.client.take()
-            && let Err(error) = client.logout().await
-        {
+        let Some(client) = self.client.clone() else {
+            return;
+        };
+        let user = client.user_id().map(UserId::to_owned);
+        self.teardown();
+        if let Err(error) = client.logout().await {
             log::warn!("matrix: could not sign out on the server: {error}");
         }
-        forget();
+        drop(client);
+        let accounts = match user {
+            Some(user) => forget(&user),
+            None => load_accounts(),
+        };
         post(&self.outbox, Update::SignedOut);
+        post(&self.outbox, Update::Accounts(accounts.users()));
+        // Another saved account takes over, so signing out never strands you.
+        if let Some(next) = accounts.current().map(|saved| saved.user().to_owned()) {
+            post(&self.outbox, Update::SigningIn);
+            if let Err(error) = self.open(&next).await {
+                log::warn!("matrix: could not open the next account: {error:#}");
+                post(&self.outbox, Update::SignedOut);
+            }
+        }
     }
 
     async fn begin(&mut self, client: Client) {
+        if self.client.is_some() {
+            self.teardown();
+            post(&self.outbox, Update::SignedOut);
+        }
         // Serialize notices separately so start/stop cannot overtake one another,
         // and a slow typing request cannot delay messages or uploads.
         let (typing, mut notices) = mpsc::unbounded_channel::<(OwnedRoomId, bool)>();
@@ -1000,6 +1170,7 @@ impl Worker {
             .unwrap_or_else(|| user.localpart().to_owned());
         let avatar = account.get_avatar_url().await.ok().flatten();
         post(&self.outbox, Update::SignedIn { user, name, avatar });
+        post(&self.outbox, Update::Accounts(load_accounts().users()));
 
         let outbox = self.outbox.clone();
         let shared = self.shared.clone();
@@ -1142,7 +1313,10 @@ impl Worker {
                     error.client_api_error_kind(),
                     Some(ErrorKind::UnknownToken(_))
                 ) {
-                    forget();
+                    if let Some(user) = syncing.user_id() {
+                        let accounts = forget(user);
+                        post(&outbox, Update::Accounts(accounts.users()));
+                    }
                     post(&outbox, Update::SignedOut);
                 } else {
                     post(
@@ -2079,7 +2253,8 @@ async fn handle(
         | Command::Answer(_)
         | Command::CancelSignUp
         | Command::Typing { .. }
-        | Command::SignOut => {}
+        | Command::SignOut
+        | Command::SwitchAccount(_) => {}
     }
     Ok(())
 }

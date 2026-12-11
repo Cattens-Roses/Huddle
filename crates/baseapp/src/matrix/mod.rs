@@ -112,6 +112,7 @@ enum Dialog {
     Security,
     Profile,
 }
+    Accounts,
 
 /// What the security dialog is showing.
 #[derive(Clone, PartialEq)]
@@ -458,6 +459,8 @@ pub struct MatrixClient {
     agreed: bool,
     me: Option<Me>,
     rooms: Vec<RoomSummary>,
+    accounts: Vec<OwnedUserId>,
+    adding_account: bool,
     space: Option<OwnedRoomId>,
     space_trail: spaces::Trail,
     space_transition: u64,
@@ -604,6 +607,8 @@ impl MatrixClient {
             step: None,
             signup_busy: false,
             agreed: false,
+            accounts: Vec::new(),
+            adding_account: false,
             me: None,
             rooms: Vec::new(),
             space: None,
@@ -1054,6 +1059,7 @@ impl MatrixClient {
                 cx.emit(CacheChanged);
                 self.phase = Phase::SignedOut;
                 for job in &self.download_jobs {
+                self.adding_account = false;
                     job.cancel.cancel();
                 }
                 self.download_jobs.clear();
@@ -1104,7 +1110,12 @@ impl MatrixClient {
                 self.sign_in_error = None;
             }
             Update::SignInFailed(problem) => {
-                self.phase = Phase::SignedOut;
+            Update::Accounts(accounts) => self.accounts = accounts,
+                // Adding an account must not drop the one that is still open.
+                self.phase = match self.me {
+                    Some(_) if self.adding_account => Phase::SignedIn,
+                    _ => Phase::SignedOut,
+                };
                 self.sign_in_error = Some(problem.into());
             }
             Update::SignUp(step) => {
@@ -1216,6 +1227,7 @@ impl MatrixClient {
             Update::SignedIn { user, name, avatar } => {
                 self.phase = Phase::SignedIn;
                 self.rail_groups =
+                self.adding_account = false;
                     rail_groups::Layout::load(user.as_str()).unwrap_or_else(|error| {
                         log::warn!("Could not load navigation groups: {error:#}");
                         rail_groups::Layout::default()
@@ -3303,6 +3315,7 @@ impl MatrixClient {
             | Dialog::Security
             | Dialog::RoomSettings
             | Dialog::Profile => "",
+            | Dialog::Accounts
         };
         if dialog == Dialog::Profile {
             self.profile.begin(cx);
@@ -3364,7 +3377,7 @@ impl MatrixClient {
                     self.save_room_settings(cx);
                     return;
                 }
-                Dialog::Choose => return,
+                Dialog::Choose | Dialog::Accounts => return,
                 Dialog::Profile => {
                     self.save_profile(cx);
                     return;
@@ -3757,6 +3770,123 @@ impl MatrixClient {
     }
 
     fn render_sign_in(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn switch_account(&mut self, user: OwnedUserId, cx: &mut Context<Self>) {
+        self.dialog = None;
+        if self.me.as_ref().is_some_and(|me| me.id == user) {
+            cx.notify();
+            return;
+        }
+        self.stop_typing();
+        self.command(Command::SwitchAccount(user));
+        cx.notify();
+    }
+
+    fn add_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
+        self.adding_account = true;
+        self.signing_up = false;
+        self.sign_in_error = None;
+        self.username.update(cx, |input, cx| input.set_text("", cx));
+        focus(&self.username, window, cx);
+        cx.notify();
+    }
+
+    fn account_row(
+        &self,
+        scope: &'static str,
+        user: &OwnedUserId,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = *cx.theme();
+        let current = self.me.as_ref().filter(|me| &me.id == user);
+        let name = current.map_or_else(|| user.localpart().to_owned(), |me| me.name.clone());
+        let picture = current.and_then(|me| me.avatar.clone());
+        let target = user.clone();
+        div()
+            .id(SharedString::from(format!("{scope}-{user}")))
+            .flex()
+            .items_center()
+            .gap_3()
+            .p_2()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.secondary_hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.switch_account(target.clone(), cx)))
+            .child(self.face(user.as_str(), &name, picture.as_ref(), px(32.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(theme.text(Text::Small))
+                            .text_color(theme.muted_foreground)
+                            .child(user.to_string()),
+                    ),
+            )
+            .children(
+                current.map(|_| icon("icons/circle-check.svg", px(18.), theme.primary)),
+            )
+            .into_any_element()
+    }
+
+    /// Below the sign-in form: a way back when adding an account, or the accounts already saved.
+    fn account_choices(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let theme = *cx.theme();
+        if self.adding_account {
+            return Some(
+                div()
+                    .id("cancel-add-account")
+                    .text_color(theme.primary)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(|style| style.underline())
+                    .text_center()
+                    .child("Back to your accounts")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.adding_account = false;
+                        this.sign_in_error = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
+        }
+        if self.accounts.is_empty() {
+            return None;
+        }
+        let rows: Vec<_> = self
+            .accounts
+            .clone()
+            .iter()
+            .map(|user| self.account_row("saved-account", user, cx))
+            .collect();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().h(px(1.)).bg(theme.border))
+                .child(
+                    div()
+                        .py_1()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground)
+                        .child("Continue as"),
+                )
+                .children(rows)
+                .into_any_element(),
+        )
+    }
+
         let theme = *cx.theme();
         let signing_up = self.signing_up;
         let busy = match signing_up {
@@ -3953,7 +4083,8 @@ impl MatrixClient {
                                     },
                                 )),
                             ),
-                    );
+                    )
+                    .children(self.account_choices(cx));
             }
             (true, None) => {
                 card = card
@@ -5474,6 +5605,16 @@ impl MatrixClient {
             )
             .child(
                 Button::new("sign-out")
+            .child(
+                Button::new("switch-account")
+                    .ghost()
+                    .small()
+                    .icon("icons/user-round.svg")
+                    .tooltip("huddle-accounts")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.show_dialog(Dialog::Accounts, window, cx)
+                    })),
+            )
                     .ghost()
                     .small()
                     .icon("icons/log-out.svg")
@@ -9007,6 +9148,27 @@ impl MatrixClient {
             Dialog::Profile => self.render_profile(cx),
             Dialog::RemoveSpace => {
                 let name = self.removing_space.as_ref().map(|(_, name)| name.as_str()).unwrap_or("this space");
+            Dialog::Accounts => {
+                let rows: Vec<_> = self
+                    .accounts
+                    .clone()
+                    .iter()
+                    .map(|user| self.account_row("account", user, cx))
+                    .collect();
+                Modal::new("dialog-accounts", "Switch account")
+                    .detail("Pick an account to switch to it right away. The others stay signed in.")
+                    .close_button()
+                    .on_dismiss(close)
+                    .child(div().flex().flex_col().gap_1().children(rows))
+                    .action(
+                        Button::new("accounts-add")
+                            .primary()
+                            .icon("icons/plus.svg")
+                            .label("Add account")
+                            .on_click(cx.listener(|this, _, window, cx| this.add_account(window, cx))),
+                    )
+                    .into_any_element()
+            }
                 Modal::new("dialog-remove-space", format!("Remove {name}?"))
                     .detail("You'll leave this space and remove it from your sidebar. You'll stay joined to its rooms. Rejoining a private space may require an invitation.")
                     .on_dismiss(close).action(cancel)
@@ -9225,6 +9387,7 @@ impl Render for MatrixClient {
             Phase::SignedOut | Phase::SigningIn => self.render_sign_in(cx),
             Phase::SignedIn => {
                 let room = self
+            Phase::SignedIn if self.adding_account => self.render_sign_in(cx),
                     .room
                     .as_ref()
                     .and_then(|room| self.summary(room))
