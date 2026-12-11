@@ -5605,16 +5605,6 @@ impl MatrixClient {
             )
             .child(
                 Button::new("sign-out")
-            .child(
-                Button::new("switch-account")
-                    .ghost()
-                    .small()
-                    .icon("icons/user-round.svg")
-                    .tooltip("huddle-accounts")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_dialog(Dialog::Accounts, window, cx)
-                    })),
-            )
                     .ghost()
                     .small()
                     .icon("icons/log-out.svg")

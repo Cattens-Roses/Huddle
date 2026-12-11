@@ -842,42 +842,108 @@ impl MatrixClient {
             self.face(me.id.as_str(), &me.name, picture, px(80.))
         };
         let has_photo = self.profile_photo.is_some() || (picture.is_some() && !self.profile_remove);
-        let photo_controls = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                Button::new("profile-photo")
-                    .label("Change photo")
-                    .disabled(busy || !can_avatar)
-                    .on_click(cx.listener(|this, _, _, cx| this.pick_photo(cx))),
-            )
-            .when(has_photo, |body| {
-                body.child(
-                    Button::new("profile-remove")
-                        .ghost()
-                        .label("Remove photo")
-                        .disabled(busy || !can_avatar)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.profile_photo = None;
-                            this.profile_remove = true;
-                            cx.notify();
-                        })),
+        let theme = *cx.theme();
+        let card = || {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .p_4()
+                .rounded(theme.radius)
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.secondary.opacity(0.4))
+        };
+        let heading = |title: &'static str, detail: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(
+                    div()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground)
+                        .child(detail),
                 )
-            });
+        };
+        let identity = card().child(
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(face)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(me.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(theme.text(Text::Small))
+                                        .text_color(theme.muted_foreground)
+                                        .child(me.id.to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    Button::new("profile-photo")
+                                        .small()
+                                        .label("Change photo")
+                                        .disabled(busy || !can_avatar)
+                                        .on_click(cx.listener(|this, _, _, cx| this.pick_photo(cx))),
+                                )
+                                .when(has_photo, |row| {
+                                    row.child(
+                                        Button::new("profile-remove")
+                                            .small()
+                                            .ghost()
+                                            .label("Remove photo")
+                                            .disabled(busy || !can_avatar)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.profile_photo = None;
+                                                this.profile_remove = true;
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
+                                .child(
+                                    Button::new("profile-switch-account")
+                                        .small()
+                                        .ghost()
+                                        .icon("icons/user-round.svg")
+                                        .label("Switch account")
+                                        .disabled(self.profile_busy)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.show_dialog(Dialog::Accounts, window, cx)
+                                        })),
+                                ),
+                        ),
+                ),
+        );
         let mut body = div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .on_action(cx.listener(|this, _: &Submit, _, cx| this.save_profile(cx)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(face)
-                    .child(photo_controls),
-            )
+            .child(identity)
             .child(input_row(
                 "Display name",
                 &self.profile_name,
@@ -899,11 +965,12 @@ impl MatrixClient {
             );
         }
         if let Some(details) = details {
-            body = body.child(div().font_weight(FontWeight::SEMIBOLD).mt_2().child("More about you"))
-                .child(div().text_size(cx.theme().text(Text::Small)).text_color(cx.theme().muted_foreground)
-                    .child("These details are public. Other Huddle users can see them on your profile. Other Matrix clients may not display every field."));
+            let mut about = card().child(heading(
+                "More about you",
+                "These details are public. Other Huddle users can see them on your profile. Other Matrix clients may not display every field.",
+            ));
             for index in 0..4 {
-                body = body
+                about = about
                     .child(input_row(
                         LABELS[index],
                         &self.profile.fields[index],
@@ -913,7 +980,7 @@ impl MatrixClient {
                     .child(
                         div()
                             .text_size(px(11.))
-                            .text_color(cx.theme().muted_foreground)
+                            .text_color(theme.muted_foreground)
                             .child(if !details.allowed[index] {
                                 "This field is unavailable on your server.".to_owned()
                             } else if index == 0 {
@@ -932,49 +999,57 @@ impl MatrixClient {
                             }),
                     );
             }
+            body = body.child(about);
             if let Some(room) = &details.room {
-                body = body.child(div().mt_2().font_weight(FontWeight::SEMIBOLD).child(format!("Nickname in {}", room.name)))
-                    .child(div().text_size(cx.theme().text(Text::Small)).text_color(cx.theme().muted_foreground).child("Only changes your name in this room. Leave blank to use your display name."))
-                    .child(input_row("Room nickname", &self.profile.nickname, !busy, cx))
-                    .child(Button::new("profile-reset-nickname").ghost().label("Use display name").disabled(busy)
-                        .on_click(cx.listener(|this, _, _, cx| { let name = this.profile_name.read(cx).text().to_owned(); this.profile.nickname.update(cx, |input, cx| input.set_text(name, cx)); cx.notify(); })));
+                body = body.child(
+                    card()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!("Nickname in {}", room.name)))
+                        .child(div().text_size(theme.text(Text::Small)).text_color(theme.muted_foreground).child("Only changes your name in this room. Leave blank to use your display name."))
+                        .child(input_row("Room nickname", &self.profile.nickname, !busy, cx))
+                        .child(Button::new("profile-reset-nickname").ghost().small().label("Use display name").disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| { let name = this.profile_name.read(cx).text().to_owned(); this.profile.nickname.update(cx, |input, cx| input.set_text(name, cx)); cx.notify(); }))),
+                );
             }
         }
         let user = me.id.to_string();
         let homeserver = me.id.server_name().to_string();
-        body = body
-            .child(
-                div()
-                    .mt_2()
-                    .text_size(px(11.))
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("Matrix ID: {user}\nHomeserver: {homeserver}")),
-            )
-            .child(
-                Button::new("profile-copy-id")
-                    .ghost()
-                    .label("Copy Matrix ID")
-                    .on_click(move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(user.clone()))
-                    }),
-            )
-            .child(
-                div()
-                    .mt_2()
-                    .text_size(cx.theme().text(Text::Small))
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Your access token grants access to your account. Keep it private."),
-            )
-            .child(
-                Button::new("profile-copy-access-token")
-                    .ghost()
-                    .label("Copy access token")
-                    .on_click(cx.listener(|this, _, _, _| {
-                        this.command(Command::CopyAccessToken {
-                            ticket: this.profile.ticket,
-                        });
-                    })),
-            );
+        body = body.child(
+            card()
+                .child(heading(
+                    "Account",
+                    "Your access token grants access to your account. Keep it private.",
+                ))
+                .child(
+                    div()
+                        .text_size(theme.text(Text::Small))
+                        .text_color(theme.muted_foreground)
+                        .child(format!("Matrix ID: {user}\nHomeserver: {homeserver}")),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(
+                            Button::new("profile-copy-id")
+                                .small()
+                                .label("Copy Matrix ID")
+                                .on_click(move |_, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(user.clone()))
+                                }),
+                        )
+                        .child(
+                            Button::new("profile-copy-access-token")
+                                .small()
+                                .label("Copy access token")
+                                .on_click(cx.listener(|this, _, _, _| {
+                                    this.command(Command::CopyAccessToken {
+                                        ticket: this.profile.ticket,
+                                    });
+                                })),
+                        ),
+                ),
+        );
         Modal::new("dialog-profile", "Edit profile")
             .w(px(560.))
             .detail("Choose how you appear in rooms and on your profile.")
