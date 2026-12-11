@@ -18,6 +18,7 @@ use ui::{
     ThemeOverrides, WindowControls,
 };
 
+mod autostart;
 mod cache;
 mod downloads;
 mod matrix;
@@ -189,6 +190,9 @@ struct Huddle {
     download_updates: bool,
     restart_prompt: bool,
     download_directory_status: Option<String>,
+    autostart: bool,
+    autostart_busy: bool,
+    autostart_error: Option<String>,
     _updater: Option<gpui::Task<()>>,
 }
 
@@ -540,6 +544,9 @@ impl Huddle {
             download_updates: prefs.download_updates,
             restart_prompt: false,
             download_directory_status: None,
+            autostart: autostart::enabled(),
+            autostart_busy: false,
+            autostart_error: None,
             _updater: Some(updater_tick),
             matrix: {
                 let matrix = cx.new(|cx| {
@@ -655,10 +662,74 @@ impl Huddle {
                     .selected(self.page == page)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.page = page;
+                        if page == Page::Updates {
+                            this.refresh_autostart();
+                        }
                         cx.notify();
                     }))
             }),
         )
+    }
+
+    /// Reads the login item back from the OS, which the user may have changed elsewhere.
+    fn refresh_autostart(&mut self) {
+        if !self.autostart_busy {
+            self.autostart = autostart::enabled();
+        }
+    }
+
+    fn set_autostart(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.autostart_busy = true;
+        self.autostart_error = None;
+        cx.notify();
+        let task = cx.background_spawn(autostart::set_enabled(enabled));
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.autostart_busy = false;
+                match result {
+                    Ok(state) => this.autostart = state,
+                    Err(error) => {
+                        log::warn!("Could not change starting on login: {error:#}");
+                        this.autostart = autostart::enabled();
+                        this.autostart_error = Some(format!("{error:#}"));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn startup_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = *cx.theme();
+        let toggle = Switch::new("autostart", self.autostart)
+            .disabled(self.autostart_busy)
+            .on_click(cx.listener(|this, _, _, cx| {
+                let enabled = !this.autostart;
+                this.set_autostart(enabled, cx);
+            }));
+        let mut rows = vec![
+            self.row(
+                i18n::t!("settings-autostart"),
+                i18n::t!("settings-autostart-detail"),
+                toggle.into_any_element(),
+                cx,
+            )
+            .into_any_element(),
+        ];
+        if let Some(error) = &self.autostart_error {
+            rows.push(
+                div()
+                    .text_color(theme.danger)
+                    .text_size(theme.text(ui::Text::Small))
+                    .child(i18n::t!("settings-autostart-failed", error = error))
+                    .into_any_element(),
+            );
+        }
+        self.settings_card(i18n::t!("settings-group-startup"), rows, cx)
+            .into_any_element()
     }
 
     fn update_settings(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -822,6 +893,9 @@ impl Huddle {
                                     .child("Keep Huddle current from the rolling beta channel."),
                             ),
                     )
+                    .when(autostart::supported(), |page| {
+                        page.child(self.startup_settings(cx))
+                    })
                     .child(self.settings_card("App updates", rows, cx)),
             )
             .into_any_element()
@@ -1232,7 +1306,7 @@ impl Huddle {
 
     fn settings_card(
         &self,
-        title: &'static str,
+        title: impl Into<SharedString>,
         content: Vec<gpui::AnyElement>,
         cx: &App,
     ) -> impl IntoElement {
@@ -1251,7 +1325,7 @@ impl Huddle {
                     .pb_2()
                     .text_color(theme.foreground)
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .child(title.into()),
             )
             .children(content)
     }

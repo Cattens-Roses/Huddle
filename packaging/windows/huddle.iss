@@ -52,6 +52,8 @@ Root: HKCU; Subkey: "Software\Huddle\Capabilities"; ValueType: string; ValueName
 Root: HKCU; Subkey: "Software\Huddle\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Matrix chat client"
 Root: HKCU; Subkey: "Software\Huddle\Capabilities\URLAssociations"; ValueType: string; ValueName: "matrix"; ValueData: "Huddle.Matrix"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Huddle"; ValueData: "Software\Huddle\Capabilities"; Flags: uninsdeletevalue
+; The app adds this itself when "Start on login" is on; only clean it up.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Huddle"; Flags: uninsdeletevalue dontcreatekey
 ; Supply a default only when another Matrix client has not registered one.
 Root: HKCU; Subkey: "Software\Classes\matrix"; ValueType: string; ValueData: "URL:Matrix"; Check: CanRegisterMatrix
 Root: HKCU; Subkey: "Software\Classes\matrix"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""; Check: CanRegisterMatrix

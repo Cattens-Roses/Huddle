@@ -840,6 +840,7 @@ name = "baseapp"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "ashpd",
  "chrono",
  "dirs 6.0.0",
  "embed-resource",

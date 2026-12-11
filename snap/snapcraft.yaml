@@ -25,6 +25,8 @@ apps:
     extensions: [gnome]
     common-id: huddle
     desktop: usr/share/applications/huddle.desktop
+    # Start on login: snapd launches the app from $SNAP_USER_DATA/.config/autostart/huddle.desktop.
+    autostart: huddle.desktop
     command: bin/huddle
     plugs:
       - audio-playback
