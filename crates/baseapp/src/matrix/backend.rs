@@ -585,7 +585,10 @@ impl Saved {
 
 impl Accounts {
     fn users(&self) -> Vec<OwnedUserId> {
-        self.saved.iter().map(|saved| saved.user().to_owned()).collect()
+        self.saved
+            .iter()
+            .map(|saved| saved.user().to_owned())
+            .collect()
     }
 
     fn take(&mut self, user: &UserId) -> Option<Saved> {

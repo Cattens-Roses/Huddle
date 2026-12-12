@@ -111,8 +111,8 @@ enum Dialog {
     RemoveSpace,
     Security,
     Profile,
-}
     Accounts,
+}
 
 /// What the security dialog is showing.
 #[derive(Clone, PartialEq)]
@@ -458,9 +458,9 @@ pub struct MatrixClient {
     signup_busy: bool,
     agreed: bool,
     me: Option<Me>,
-    rooms: Vec<RoomSummary>,
     accounts: Vec<OwnedUserId>,
     adding_account: bool,
+    rooms: Vec<RoomSummary>,
     space: Option<OwnedRoomId>,
     space_trail: spaces::Trail,
     space_transition: u64,
@@ -606,9 +606,9 @@ impl MatrixClient {
             signing_up: false,
             step: None,
             signup_busy: false,
-            agreed: false,
             accounts: Vec::new(),
             adding_account: false,
+            agreed: false,
             me: None,
             rooms: Vec::new(),
             space: None,
@@ -1058,8 +1058,8 @@ impl MatrixClient {
                 self.cache_status = None;
                 cx.emit(CacheChanged);
                 self.phase = Phase::SignedOut;
-                for job in &self.download_jobs {
                 self.adding_account = false;
+                for job in &self.download_jobs {
                     job.cancel.cancel();
                 }
                 self.download_jobs.clear();
@@ -1109,8 +1109,8 @@ impl MatrixClient {
                 self.phase = Phase::SigningIn;
                 self.sign_in_error = None;
             }
-            Update::SignInFailed(problem) => {
             Update::Accounts(accounts) => self.accounts = accounts,
+            Update::SignInFailed(problem) => {
                 // Adding an account must not drop the one that is still open.
                 self.phase = match self.me {
                     Some(_) if self.adding_account => Phase::SignedIn,
@@ -1226,8 +1226,8 @@ impl MatrixClient {
             }
             Update::SignedIn { user, name, avatar } => {
                 self.phase = Phase::SignedIn;
-                self.rail_groups =
                 self.adding_account = false;
+                self.rail_groups =
                     rail_groups::Layout::load(user.as_str()).unwrap_or_else(|error| {
                         log::warn!("Could not load navigation groups: {error:#}");
                         rail_groups::Layout::default()
@@ -3314,8 +3314,8 @@ impl MatrixClient {
             | Dialog::RemoveSpace
             | Dialog::Security
             | Dialog::RoomSettings
-            | Dialog::Profile => "",
             | Dialog::Accounts
+            | Dialog::Profile => "",
         };
         if dialog == Dialog::Profile {
             self.profile.begin(cx);
@@ -3769,7 +3769,6 @@ impl MatrixClient {
             .into_any_element()
     }
 
-    fn render_sign_in(&self, cx: &mut Context<Self>) -> AnyElement {
     fn switch_account(&mut self, user: OwnedUserId, cx: &mut Context<Self>) {
         self.dialog = None;
         if self.me.as_ref().is_some_and(|me| me.id == user) {
@@ -3833,9 +3832,7 @@ impl MatrixClient {
                             .child(user.to_string()),
                     ),
             )
-            .children(
-                current.map(|_| icon("icons/circle-check.svg", px(18.), theme.primary)),
-            )
+            .children(current.map(|_| icon("icons/circle-check.svg", px(18.), theme.primary)))
             .into_any_element()
     }
 
@@ -3887,6 +3884,7 @@ impl MatrixClient {
         )
     }
 
+    fn render_sign_in(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let signing_up = self.signing_up;
         let busy = match signing_up {
@@ -9136,8 +9134,6 @@ impl MatrixClient {
                 .action(confirm("Start chatting", cx))
                 .into_any_element(),
             Dialog::Profile => self.render_profile(cx),
-            Dialog::RemoveSpace => {
-                let name = self.removing_space.as_ref().map(|(_, name)| name.as_str()).unwrap_or("this space");
             Dialog::Accounts => {
                 let rows: Vec<_> = self
                     .accounts
@@ -9159,6 +9155,8 @@ impl MatrixClient {
                     )
                     .into_any_element()
             }
+            Dialog::RemoveSpace => {
+                let name = self.removing_space.as_ref().map(|(_, name)| name.as_str()).unwrap_or("this space");
                 Modal::new("dialog-remove-space", format!("Remove {name}?"))
                     .detail("You'll leave this space and remove it from your sidebar. You'll stay joined to its rooms. Rejoining a private space may require an invitation.")
                     .on_dismiss(close).action(cancel)
@@ -9375,9 +9373,9 @@ impl Render for MatrixClient {
         let content = match self.phase {
             Phase::Starting => self.render_starting(cx),
             Phase::SignedOut | Phase::SigningIn => self.render_sign_in(cx),
+            Phase::SignedIn if self.adding_account => self.render_sign_in(cx),
             Phase::SignedIn => {
                 let room = self
-            Phase::SignedIn if self.adding_account => self.render_sign_in(cx),
                     .room
                     .as_ref()
                     .and_then(|room| self.summary(room))

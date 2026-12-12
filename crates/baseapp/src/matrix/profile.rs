@@ -868,75 +868,70 @@ impl MatrixClient {
                 )
         };
         let identity = card().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(face)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(me.name.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(theme.text(Text::Small))
-                                        .text_color(theme.muted_foreground)
-                                        .child(me.id.to_string()),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(
-                                    Button::new("profile-photo")
-                                        .small()
-                                        .label("Change photo")
-                                        .disabled(busy || !can_avatar)
-                                        .on_click(cx.listener(|this, _, _, cx| this.pick_photo(cx))),
-                                )
-                                .when(has_photo, |row| {
-                                    row.child(
-                                        Button::new("profile-remove")
-                                            .small()
-                                            .ghost()
-                                            .label("Remove photo")
-                                            .disabled(busy || !can_avatar)
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.profile_photo = None;
-                                                this.profile_remove = true;
-                                                cx.notify();
-                                            })),
-                                    )
-                                })
-                                .child(
-                                    Button::new("profile-switch-account")
+            div().flex().items_center().gap_4().child(face).child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(me.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground)
+                                    .child(me.id.to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                Button::new("profile-photo")
+                                    .small()
+                                    .label("Change photo")
+                                    .disabled(busy || !can_avatar)
+                                    .on_click(cx.listener(|this, _, _, cx| this.pick_photo(cx))),
+                            )
+                            .when(has_photo, |row| {
+                                row.child(
+                                    Button::new("profile-remove")
                                         .small()
                                         .ghost()
-                                        .icon("icons/user-round.svg")
-                                        .label("Switch account")
-                                        .disabled(self.profile_busy)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.show_dialog(Dialog::Accounts, window, cx)
+                                        .label("Remove photo")
+                                        .disabled(busy || !can_avatar)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.profile_photo = None;
+                                            this.profile_remove = true;
+                                            cx.notify();
                                         })),
-                                ),
-                        ),
-                ),
+                                )
+                            })
+                            .child(
+                                Button::new("profile-switch-account")
+                                    .small()
+                                    .ghost()
+                                    .icon("icons/user-round.svg")
+                                    .label("Switch account")
+                                    .disabled(self.profile_busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.show_dialog(Dialog::Accounts, window, cx)
+                                    })),
+                            ),
+                    ),
+            ),
         );
         let mut body = div()
             .flex()
