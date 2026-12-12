@@ -3887,7 +3887,6 @@ impl MatrixClient {
                     .gap_3()
                     .p_2()
                     .rounded(theme.radius)
-                    .hover(|style| style.bg(theme.secondary_hover))
                     .child(avatar(room.id.as_str(), &name, px(36.)))
                     .child(
                         div()
