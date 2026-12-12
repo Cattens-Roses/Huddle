@@ -899,6 +899,7 @@ huddle-password-hint = Password
 huddle-server-hint = matrix.org
 huddle-composer-hint = Write a message…
 huddle-join-hint = #room:matrix.org
+huddle-browse-hint = Search public rooms
 huddle-search-hint = Search messages
 huddle-create-hint = Room name
 huddle-talk-hint = @friend:matrix.org

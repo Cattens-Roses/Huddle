@@ -50,8 +50,8 @@ use ui::{
 };
 
 use backend::{
-    Answer, Command, Event, FillRoom, Member, Message, MessageKind, Picture, Reaction, Recovery,
-    RoomKind, RoomSummary, Step, Update, Verify,
+    Answer, Command, DIRECTORY_PAGE, Event, FillRoom, Member, Message, MessageKind, Picture,
+    PublicRoom, Reaction, Recovery, RoomKind, RoomSummary, Step, Update, Verify,
 };
 use rich::OnLink;
 
@@ -100,6 +100,17 @@ enum Phase {
     SignedIn,
 }
 
+/// The public room list shown by the browse dialog.
+#[derive(Default)]
+struct Directory {
+    ticket: u64,
+    query: String,
+    rooms: Vec<PublicRoom>,
+    loading: bool,
+    more: bool,
+    error: Option<String>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Dialog {
     RoomSettings,
@@ -112,6 +123,7 @@ enum Dialog {
     Security,
     Profile,
     Accounts,
+    Browse,
 }
 
 /// What the security dialog is showing.
@@ -460,6 +472,7 @@ pub struct MatrixClient {
     me: Option<Me>,
     accounts: Vec<OwnedUserId>,
     adding_account: bool,
+    directory: Directory,
     rooms: Vec<RoomSummary>,
     space: Option<OwnedRoomId>,
     space_trail: spaces::Trail,
@@ -608,6 +621,7 @@ impl MatrixClient {
             signup_busy: false,
             accounts: Vec::new(),
             adding_account: false,
+            directory: Directory::default(),
             agreed: false,
             me: None,
             rooms: Vec::new(),
@@ -1110,6 +1124,31 @@ impl MatrixClient {
                 self.sign_in_error = None;
             }
             Update::Accounts(accounts) => self.accounts = accounts,
+            Update::Directory {
+                ticket,
+                offset,
+                rooms,
+            } => {
+                if ticket != self.directory.ticket {
+                    return;
+                }
+                self.directory.loading = false;
+                match rooms {
+                    Ok(rooms) => {
+                        self.directory.error = None;
+                        self.directory.more = rooms.len() as u32 >= DIRECTORY_PAGE;
+                        if offset == 0 {
+                            self.directory.rooms.clear();
+                        }
+                        self.directory.rooms.extend(
+                            rooms.into_iter().filter(|room| {
+                                room.alias.as_deref().is_some_and(|a| !a.is_empty())
+                            }),
+                        );
+                    }
+                    Err(problem) => self.directory.error = Some(problem),
+                }
+            }
             Update::SignInFailed(problem) => {
                 // Adding an account must not drop the one that is still open.
                 self.phase = match self.me {
@@ -3309,6 +3348,7 @@ impl MatrixClient {
             Dialog::Join => "huddle-join-hint",
             Dialog::Create => "huddle-create-hint",
             Dialog::Talk => "huddle-talk-hint",
+            Dialog::Browse => "huddle-browse-hint",
             Dialog::Choose
             | Dialog::Leave
             | Dialog::RemoveSpace
@@ -3317,6 +3357,9 @@ impl MatrixClient {
             | Dialog::Accounts
             | Dialog::Profile => "",
         };
+        if dialog == Dialog::Browse {
+            self.search_directory(String::new(), 0);
+        }
         if dialog == Dialog::Profile {
             self.profile.begin(cx);
             self.command(Command::LoadProfile {
@@ -3378,6 +3421,11 @@ impl MatrixClient {
                     return;
                 }
                 Dialog::Choose | Dialog::Accounts => return,
+                Dialog::Browse => {
+                    self.search_directory(text, 0);
+                    cx.notify();
+                    return;
+                }
                 Dialog::Profile => {
                     self.save_profile(cx);
                     return;
@@ -3780,6 +3828,157 @@ impl MatrixClient {
                     ),
             )
             .child("Connecting to Matrix…")
+            .into_any_element()
+    }
+
+    fn search_directory(&mut self, query: String, offset: u32) {
+        self.directory.ticket = self.directory.ticket.wrapping_add(1);
+        self.directory.loading = true;
+        self.directory.error = None;
+        if offset == 0 {
+            self.directory.rooms.clear();
+            self.directory.more = false;
+        }
+        self.directory.query = query.clone();
+        self.command(Command::Directory {
+            query,
+            offset,
+            ticket: self.directory.ticket,
+        });
+    }
+
+    fn join_public(&mut self, alias: String, cx: &mut Context<Self>) {
+        self.command(Command::Join(alias));
+        self.notify("Joining…", false, cx);
+        self.dialog = None;
+        cx.notify();
+    }
+
+    fn render_browse(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let directory = &self.directory;
+        let rows: Vec<_> = directory
+            .rooms
+            .iter()
+            .enumerate()
+            .map(|(index, room)| {
+                let alias = room.alias.clone().unwrap_or_default();
+                let name = room
+                    .name
+                    .clone()
+                    .filter(|name| !name.trim().is_empty())
+                    .unwrap_or_else(|| alias.clone());
+                let joined = self
+                    .rooms
+                    .iter()
+                    .any(|known| known.id == room.id && !known.invite);
+                let detail = match (room.topic.as_deref().map(str::trim), room.members) {
+                    (Some(topic), Some(members)) if !topic.is_empty() => {
+                        format!("{members} members · {topic}")
+                    }
+                    (_, Some(members)) => format!("{members} members"),
+                    (Some(topic), None) => topic.to_owned(),
+                    _ => String::new(),
+                };
+                let target = alias.clone();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .p_2()
+                    .rounded(theme.radius)
+                    .hover(|style| style.bg(theme.secondary_hover))
+                    .child(avatar(room.id.as_str(), &name, px(36.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground)
+                                    .child(alias),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(theme.text(Text::Small))
+                                    .text_color(theme.muted_foreground)
+                                    .child(detail),
+                            ),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("browse-join-{index}")))
+                            .small()
+                            .label(if joined { "Joined" } else { "Join" })
+                            .disabled(joined)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.join_public(target.clone(), cx)
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        let note = |text: &str| {
+            div()
+                .py_4()
+                .text_center()
+                .text_color(theme.muted_foreground)
+                .child(text.to_owned())
+        };
+        let status = if let Some(problem) = &directory.error {
+            Some(note(problem))
+        } else if directory.loading && directory.rooms.is_empty() {
+            Some(note("Loading public rooms…"))
+        } else if directory.rooms.is_empty() {
+            Some(note("No public rooms found. Try a different search."))
+        } else {
+            None
+        };
+        let next = directory.rooms.len() as u32;
+        Modal::new("dialog-browse", "Public rooms")
+            .w(px(560.))
+            .detail("Search rooms anyone can join. The list comes from matrixrooms.info.")
+            .close_button()
+            .on_dismiss(cx.listener(|this, _: &(), _, cx| this.close_dialog(cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .on_action(cx.listener(|this, _: &Submit, _, cx| this.confirm(cx)))
+                    .child(div().flex().h(px(40.)).child(self.field.clone()))
+                    .child(div().flex().flex_col().gap_1().children(rows))
+                    .children(status)
+                    .children((directory.more && !directory.loading).then(|| {
+                        Button::new("browse-more")
+                            .ghost()
+                            .label("Show more")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.search_directory(this.directory.query.clone(), next);
+                                cx.notify();
+                            }))
+                    }))
+                    .children(
+                        (directory.loading && !directory.rooms.is_empty())
+                            .then(|| note("Loading…")),
+                    ),
+            )
+            .action(
+                Button::new("browse-search")
+                    .primary()
+                    .label("Search")
+                    .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
+            )
             .into_any_element()
     }
 
@@ -9121,7 +9320,8 @@ impl MatrixClient {
                 Modal::new("dialog-choose", "What would you like to do?")
                     .close_button()
                     .on_dismiss(close)
-                    .child(option("choose-join", "icons/search.svg", "Join a room", "Enter the address of an existing room.", Dialog::Join))
+                    .child(option("choose-browse", "icons/search.svg", "Browse public rooms", "Find a room to join from the public list.", Dialog::Browse))
+                    .child(option("choose-join", "icons/link.svg", "Join a room", "Enter the address of an existing room.", Dialog::Join))
                     .child(option("choose-talk", "icons/user-round.svg", "Message someone", "Start a private conversation.", Dialog::Talk))
                     .child(option("choose-create", "icons/square-plus.svg", "Create a room", "Make a new place to chat.", Dialog::Create))
                     .into_any_element()
@@ -9148,6 +9348,7 @@ impl MatrixClient {
                 .action(confirm("Start chatting", cx))
                 .into_any_element(),
             Dialog::Profile => self.render_profile(cx),
+            Dialog::Browse => self.render_browse(cx),
             Dialog::Accounts => {
                 let rows: Vec<_> = self
                     .accounts

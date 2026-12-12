@@ -280,6 +280,12 @@ pub enum Command {
     CancelSignUp,
     SignOut,
     SwitchAccount(OwnedUserId),
+    /// Searches the public room directory; an empty query lists popular rooms.
+    Directory {
+        query: String,
+        offset: u32,
+        ticket: u64,
+    },
     Open {
         room: OwnedRoomId,
         history: bool,
@@ -433,6 +439,11 @@ pub enum Update {
     SignedOut,
     /// Every account saved on this device.
     Accounts(Vec<OwnedUserId>),
+    Directory {
+        ticket: u64,
+        offset: u32,
+        rooms: Result<Vec<PublicRoom>, String>,
+    },
     SigningIn,
     SignInFailed(String),
     SignUp(Step),
@@ -2101,6 +2112,24 @@ async fn handle(
                 },
             );
         }
+        Command::Directory {
+            query,
+            offset,
+            ticket,
+        } => {
+            let rooms = public_rooms(&query, offset).await.map_err(|error| {
+                log::warn!("matrix: could not load public rooms: {error:#}");
+                "Couldn't load public rooms. Check your connection and try again.".to_owned()
+            });
+            post(
+                outbox,
+                Update::Directory {
+                    ticket,
+                    offset,
+                    rooms,
+                },
+            );
+        }
         Command::Join(address) => {
             let (address, via) =
                 if address.starts_with("matrix:") || address.starts_with("https://matrix.to/") {
@@ -2260,6 +2289,45 @@ async fn handle(
         | Command::SwitchAccount(_) => {}
     }
     Ok(())
+}
+
+/// A room listed by matrixrooms.info.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PublicRoom {
+    pub id: OwnedRoomId,
+    #[serde(default)]
+    pub alias: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub topic: Option<String>,
+    #[serde(default)]
+    pub members: Option<u64>,
+}
+
+/// How many rooms one page of the directory holds.
+pub const DIRECTORY_PAGE: u32 = 20;
+
+async fn public_rooms(query: &str, offset: u32) -> Result<Vec<PublicRoom>> {
+    let url = reqwest::Url::parse_with_params(
+        "https://api.matrixrooms.info/search",
+        &[
+            ("q", query.trim()),
+            ("l", &DIRECTORY_PAGE.to_string()),
+            ("o", &offset.to_string()),
+        ],
+    )?;
+    let rooms = reqwest::Client::builder()
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!("Huddle/", env!("CARGO_PKG_VERSION")))
+        .build()?
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json::<Vec<PublicRoom>>()
+        .await?;
+    Ok(rooms)
 }
 
 fn watch_request(outbox: Outbox, shared: Arc<Shared>, request: VerificationRequest) {
