@@ -50,8 +50,8 @@ use ui::{
 };
 
 use backend::{
-    Answer, Command, DIRECTORY_PAGE, Event, FillRoom, Member, Message, MessageKind, Picture,
-    PublicRoom, Reaction, Recovery, RoomKind, RoomSummary, Step, Update, Verify,
+    Answer, Command, DIRECTORY_PAGE, DirectorySort, Event, FillRoom, Member, Message, MessageKind,
+    Picture, PublicRoom, Reaction, Recovery, RoomKind, RoomSummary, Step, Update, Verify,
 };
 use rich::OnLink;
 
@@ -100,10 +100,16 @@ enum Phase {
     SignedIn,
 }
 
+/// Rooms with fewer members than this are hidden by the "Hide tiny rooms" filter.
+const SMALL_ROOM: u64 = 10;
+
 /// The public room list shown by the browse dialog.
 #[derive(Default)]
 struct Directory {
     ticket: u64,
+    sort: DirectorySort,
+    /// Hides rooms that have only a handful of members.
+    hide_small: bool,
     query: String,
     rooms: Vec<PublicRoom>,
     loading: bool,
@@ -3842,6 +3848,7 @@ impl MatrixClient {
         self.directory.query = query.clone();
         self.command(Command::Directory {
             query,
+            sort: self.directory.sort,
             offset,
             ticket: self.directory.ticket,
         });
@@ -3860,6 +3867,7 @@ impl MatrixClient {
         let rows: Vec<_> = directory
             .rooms
             .iter()
+            .filter(|room| !directory.hide_small || room.members.unwrap_or(0) >= SMALL_ROOM)
             .enumerate()
             .map(|(index, room)| {
                 let alias = room.alias.clone().unwrap_or_default();
@@ -3945,7 +3953,7 @@ impl MatrixClient {
             Some(note(problem))
         } else if directory.loading && directory.rooms.is_empty() {
             Some(note("Loading public rooms…"))
-        } else if directory.rooms.is_empty() {
+        } else if rows.is_empty() {
             Some(note("No public rooms found. Try a different search."))
         } else {
             None
@@ -3963,6 +3971,45 @@ impl MatrixClient {
                     .gap_2()
                     .on_action(cx.listener(|this, _: &Submit, _, cx| this.confirm(cx)))
                     .child(div().flex().h(px(40.)).child(self.field.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .children(DirectorySort::ALL.into_iter().map(|sort| {
+                                let chosen = directory.sort == sort;
+                                Button::new(SharedString::from(format!("browse-sort-{sort:?}")))
+                                    .small()
+                                    .when_else(
+                                        chosen,
+                                        |button| button.primary(),
+                                        |button| button.ghost(),
+                                    )
+                                    .label(sort.label())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.directory.sort != sort {
+                                            this.directory.sort = sort;
+                                            this.search_directory(this.directory.query.clone(), 0);
+                                            cx.notify();
+                                        }
+                                    }))
+                            }))
+                            .child(
+                                Button::new("browse-hide-small")
+                                    .small()
+                                    .when_else(
+                                        directory.hide_small,
+                                        |button| button.primary(),
+                                        |button| button.ghost(),
+                                    )
+                                    .label("Hide tiny rooms")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.directory.hide_small = !this.directory.hide_small;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
                     .child(div().flex().flex_col().gap_1().children(rows))
                     .children(status)
                     .children((directory.more && !directory.loading).then(|| {

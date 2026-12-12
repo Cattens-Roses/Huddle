@@ -283,6 +283,7 @@ pub enum Command {
     /// Searches the public room directory; an empty query lists popular rooms.
     Directory {
         query: String,
+        sort: DirectorySort,
         offset: u32,
         ticket: u64,
     },
@@ -2114,10 +2115,11 @@ async fn handle(
         }
         Command::Directory {
             query,
+            sort,
             offset,
             ticket,
         } => {
-            let rooms = public_rooms(&query, offset).await.map_err(|error| {
+            let rooms = public_rooms(&query, sort, offset).await.map_err(|error| {
                 log::warn!("matrix: could not load public rooms: {error:#}");
                 "Couldn't load public rooms. Check your connection and try again.".to_owned()
             });
@@ -2308,16 +2310,50 @@ pub struct PublicRoom {
     pub avatar: Option<String>,
 }
 
+/// How the public room list is ordered.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DirectorySort {
+    /// Most members first.
+    #[default]
+    Popular,
+    Smallest,
+    Name,
+    Newest,
+}
+
+impl DirectorySort {
+    pub const ALL: [Self; 4] = [Self::Popular, Self::Smallest, Self::Name, Self::Newest];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Popular => "Most members",
+            Self::Smallest => "Fewest members",
+            Self::Name => "Name A–Z",
+            Self::Newest => "Newest",
+        }
+    }
+
+    fn param(self) -> &'static str {
+        match self {
+            Self::Popular => "-members",
+            Self::Smallest => "members",
+            Self::Name => "name",
+            Self::Newest => "-created",
+        }
+    }
+}
+
 /// How many rooms one page of the directory holds.
 pub const DIRECTORY_PAGE: u32 = 20;
 
-async fn public_rooms(query: &str, offset: u32) -> Result<Vec<PublicRoom>> {
+async fn public_rooms(query: &str, sort: DirectorySort, offset: u32) -> Result<Vec<PublicRoom>> {
     let url = reqwest::Url::parse_with_params(
         "https://api.matrixrooms.info/search",
         &[
             ("q", query.trim()),
             ("l", &DIRECTORY_PAGE.to_string()),
             ("o", &offset.to_string()),
+            ("s", sort.param()),
         ],
     )?;
     let rooms = reqwest::Client::builder()
