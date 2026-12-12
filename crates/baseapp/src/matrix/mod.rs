@@ -3764,7 +3764,21 @@ impl MatrixClient {
             .justify_center()
             .gap_3()
             .text_color(theme.muted_foreground)
-            .child(icon("icons/huddle.svg", px(40.), theme.foreground))
+            .child(
+                svg()
+                    .path(icons::path("icons/huddle.svg"))
+                    .size(px(40.))
+                    .text_color(theme.foreground)
+                    .with_animation(
+                        "starting-logo",
+                        gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+                        |logo, delta| {
+                            logo.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                                std::f32::consts::TAU * delta,
+                            )))
+                        },
+                    ),
+            )
             .child("Connecting to Matrix…")
             .into_any_element()
     }
