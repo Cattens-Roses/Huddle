@@ -107,6 +107,8 @@ const SMALL_ROOM: u64 = 10;
 #[derive(Default)]
 struct Directory {
     ticket: u64,
+    /// The room being joined, so the dialog stays open until it works.
+    joining: Option<String>,
     sort: DirectorySort,
     /// Hides rooms that have only a handful of members.
     hide_small: bool,
@@ -1130,6 +1132,20 @@ impl MatrixClient {
                 self.sign_in_error = None;
             }
             Update::Accounts(accounts) => self.accounts = accounts,
+            Update::PublicJoin { alias, result } => {
+                if self.directory.joining.as_deref() != Some(alias.as_str()) {
+                    return;
+                }
+                self.directory.joining = None;
+                match result {
+                    Ok(()) => {
+                        if self.dialog == Some(Dialog::Browse) {
+                            self.dialog = None;
+                        }
+                    }
+                    Err(problem) => self.directory.error = Some(problem),
+                }
+            }
             Update::Directory {
                 ticket,
                 offset,
@@ -3855,9 +3871,12 @@ impl MatrixClient {
     }
 
     fn join_public(&mut self, alias: String, cx: &mut Context<Self>) {
-        self.command(Command::Join(alias));
-        self.notify("Joining…", false, cx);
-        self.dialog = None;
+        if self.directory.joining.is_some() {
+            return;
+        }
+        self.directory.joining = Some(alias.clone());
+        self.directory.error = None;
+        self.command(Command::JoinPublic(alias));
         cx.notify();
     }
 
@@ -3889,6 +3908,7 @@ impl MatrixClient {
                     _ => String::new(),
                 };
                 let target = alias.clone();
+                let working = directory.joining.as_deref() == Some(alias.as_str());
                 let picture = room
                     .avatar
                     .as_ref()
@@ -3933,8 +3953,14 @@ impl MatrixClient {
                     .child(
                         Button::new(SharedString::from(format!("browse-join-{index}")))
                             .small()
-                            .label(if joined { "Joined" } else { "Join" })
-                            .disabled(joined)
+                            .label(if joined {
+                                "Joined"
+                            } else if working {
+                                "Joining…"
+                            } else {
+                                "Join"
+                            })
+                            .disabled(joined || directory.joining.is_some())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.join_public(target.clone(), cx)
                             })),

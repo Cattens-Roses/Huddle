@@ -281,6 +281,8 @@ pub enum Command {
     SignOut,
     SwitchAccount(OwnedUserId),
     /// Searches the public room directory; an empty query lists popular rooms.
+    /// Joins a room picked from the public list and reports whether it worked.
+    JoinPublic(String),
     Directory {
         query: String,
         sort: DirectorySort,
@@ -440,6 +442,10 @@ pub enum Update {
     SignedOut,
     /// Every account saved on this device.
     Accounts(Vec<OwnedUserId>),
+    PublicJoin {
+        alias: String,
+        result: Result<(), String>,
+    },
     Directory {
         ticket: u64,
         offset: u32,
@@ -2131,6 +2137,35 @@ async fn handle(
                     rooms,
                 },
             );
+        }
+        Command::JoinPublic(alias) => {
+            let joined: Result<Room> = async {
+                let address = room_address(client, &alias)?;
+                Ok(client.join_room_by_id_or_alias(&address, &[]).await?)
+            }
+            .await;
+            match joined {
+                Ok(room) => {
+                    opened(client, outbox, room.room_id().to_owned()).await;
+                    post(
+                        outbox,
+                        Update::PublicJoin {
+                            alias,
+                            result: Ok(()),
+                        },
+                    );
+                }
+                Err(error) => {
+                    log::warn!("matrix: could not join {alias}: {error:#}");
+                    post(
+                        outbox,
+                        Update::PublicJoin {
+                            alias,
+                            result: Err(problem(&error)),
+                        },
+                    );
+                }
+            }
         }
         Command::Join(address) => {
             let (address, via) =
