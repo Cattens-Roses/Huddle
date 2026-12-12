@@ -3881,13 +3881,20 @@ impl MatrixClient {
                     _ => String::new(),
                 };
                 let target = alias.clone();
+                let picture = room
+                    .avatar
+                    .as_ref()
+                    .filter(|uri| uri.starts_with("mxc://"))
+                    .map(|uri| OwnedMxcUri::from(uri.as_str()));
                 div()
+                    .id(SharedString::from(format!("browse-row-{index}")))
                     .flex()
                     .items_center()
                     .gap_3()
                     .p_2()
                     .rounded(theme.radius)
-                    .child(avatar(room.id.as_str(), &name, px(36.)))
+                    .hover(|style| style.bg(theme.secondary_hover))
+                    .child(self.face(room.id.as_str(), &name, picture.as_ref(), px(40.)))
                     .child(
                         div()
                             .flex()

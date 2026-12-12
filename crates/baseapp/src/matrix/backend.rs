@@ -2303,6 +2303,9 @@ pub struct PublicRoom {
     pub topic: Option<String>,
     #[serde(default)]
     pub members: Option<u64>,
+    /// The room picture, as an `mxc://` address.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 /// How many rooms one page of the directory holds.
