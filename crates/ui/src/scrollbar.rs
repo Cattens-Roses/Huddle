@@ -263,6 +263,15 @@ impl Scrollbar {
         self.nudges = self.nudges.wrapping_add(1);
     }
 
+    /// Adds `distance` to a wheel turn that GPUI already applied to a virtual list, so a
+    /// list can scroll faster than the platform default. Other regions are left alone.
+    pub fn extend_wheel(&self, distance: Pixels, window: &mut Window) {
+        if let Some(list) = &self.list {
+            list.scroll_by(distance);
+            window.refresh();
+        }
+    }
+
     pub fn nudge(&mut self, window: &mut Window) {
         self.following = false;
         self.nudges = self.nudges.wrapping_add(1);

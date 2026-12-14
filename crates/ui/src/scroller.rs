@@ -11,6 +11,8 @@ use crate::theme::ActiveTheme as _;
 
 /// How far a region has to be scrolled before the trip back is worth a button, in rows.
 const REACH: f32 = 3.;
+/// How many times faster than the platform default a message list scrolls with the wheel.
+const WHEEL_SPEED: f32 = 2.;
 /// How far a perched control floats off the bottom of its region.
 const PERCH: Pixels = px(12.);
 
@@ -104,6 +106,13 @@ impl RenderOnce for Scroller {
                 match event.delta.precise() {
                     true => gliding.update(cx, |bar, _| bar.stirred()),
                     false => gliding.update(cx, |bar, _| bar.nudge(window)),
+                }
+                if !owns_scroll {
+                    // A wheel turn down has a negative delta, while the list scrolls down by a
+                    // positive distance.
+                    let turned = event.delta.pixel_delta(px(24.)).y;
+                    let extra = -turned * (WHEEL_SPEED - 1.);
+                    gliding.read(cx).extend_wheel(extra, window);
                 }
             })
             .children(children);
