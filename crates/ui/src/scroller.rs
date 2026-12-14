@@ -12,7 +12,7 @@ use crate::theme::ActiveTheme as _;
 /// How far a region has to be scrolled before the trip back is worth a button, in rows.
 const REACH: f32 = 3.;
 /// How many times faster than the platform default a message list scrolls with the wheel.
-const WHEEL_SPEED: f32 = 2.;
+const WHEEL_SPEED: f32 = 1.5;
 /// How far a perched control floats off the bottom of its region.
 const PERCH: Pixels = px(12.);
 
