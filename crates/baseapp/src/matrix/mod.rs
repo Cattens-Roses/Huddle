@@ -16,6 +16,7 @@ mod reply_preview;
 mod rich;
 mod room_settings;
 mod spaces;
+mod spinner;
 mod text_selection;
 mod typing;
 mod unread;
@@ -3837,31 +3838,13 @@ fn message_key(message: &Message) -> String {
 impl MatrixClient {
     fn render_starting(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
-        div()
-            .flex()
-            .flex_1()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_3()
-            .text_color(theme.muted_foreground)
-            .child(
-                svg()
-                    .path(icons::path("icons/huddle.svg"))
-                    .size(px(40.))
-                    .text_color(theme.foreground)
-                    .with_animation(
-                        "starting-logo",
-                        gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
-                        |logo, delta| {
-                            logo.with_transformation(gpui::Transformation::rotate(gpui::radians(
-                                std::f32::consts::TAU * delta,
-                            )))
-                        },
-                    ),
-            )
-            .child("Connecting to Matrix…")
-            .into_any_element()
+        spinner::loading_area(
+            "starting-logo",
+            "Connecting to Matrix…",
+            theme.muted_foreground,
+        )
+        .flex_1()
+        .into_any_element()
     }
 
     fn search_directory(&mut self, query: String, offset: u32) {
@@ -3992,7 +3975,15 @@ impl MatrixClient {
         let status = if let Some(problem) = &directory.error {
             Some(note(problem))
         } else if directory.loading && directory.rooms.is_empty() {
-            Some(note("Loading public rooms…"))
+            Some(
+                spinner::loading(
+                    "browse-loading",
+                    "Loading public rooms…",
+                    px(18.),
+                    theme.muted_foreground,
+                )
+                .py_4(),
+            )
         } else if rows.is_empty() {
             Some(note("No public rooms found. Try a different search."))
         } else {
@@ -4061,10 +4052,15 @@ impl MatrixClient {
                                 cx.notify();
                             }))
                     }))
-                    .children(
-                        (directory.loading && !directory.rooms.is_empty())
-                            .then(|| note("Loading…")),
-                    ),
+                    .children((directory.loading && !directory.rooms.is_empty()).then(|| {
+                        spinner::loading(
+                            "browse-more-loading",
+                            "Loading…",
+                            px(16.),
+                            theme.muted_foreground,
+                        )
+                        .py_2()
+                    })),
             )
             .action(
                 Button::new("browse-search")
@@ -5996,18 +5992,23 @@ impl MatrixClient {
                 .flex()
                 .justify_center()
                 .py_3()
-                .child(
+                .child(if timeline.loading {
+                    spinner::loading(
+                        "older-loading",
+                        "Loading older messages…",
+                        px(16.),
+                        cx.theme().muted_foreground,
+                    )
+                    .h(px(28.))
+                    .into_any_element()
+                } else {
                     Button::new("load-older")
                         .ghost()
                         .small()
-                        .label(if timeline.loading {
-                            "Loading older messages…"
-                        } else {
-                            "Load older messages"
-                        })
-                        .disabled(timeline.loading)
-                        .on_click(cx.listener(|this, _, _, cx| this.older(cx))),
-                )
+                        .label("Load older messages")
+                        .on_click(cx.listener(|this, _, _, cx| this.older(cx)))
+                        .into_any_element()
+                })
                 .into_any_element();
         }
         div()
@@ -6627,7 +6628,12 @@ impl MatrixClient {
                                 .rounded(theme.radius)
                                 .bg(media_ui::opaque(theme.popover))
                                 .text_size(theme.text(Text::Small))
-                                .child("Loading video…"),
+                                .child(spinner::loading(
+                                    "video-loading",
+                                    "Loading video…",
+                                    px(14.),
+                                    theme.foreground,
+                                )),
                         )
                     }),
             )
@@ -7499,7 +7505,12 @@ impl MatrixClient {
                             .items_center()
                             .gap_3()
                             .text_color(theme.muted_foreground)
-                            .child(icon("icons/image.svg", px(32.), theme.muted_foreground))
+                            .child(if failed {
+                                icon("icons/image.svg", px(32.), theme.muted_foreground)
+                                    .into_any_element()
+                            } else {
+                                spinner::spinner("image-loading", px(32.), theme.muted_foreground)
+                            })
                             .child(if failed {
                                 "This image couldn't load."
                             } else {
@@ -8724,9 +8735,14 @@ impl MatrixClient {
                 .justify_center()
                 .text_color(theme.muted_foreground)
                 .child(if failed {
-                    "Could not load messages."
+                    div().child("Could not load messages.").into_any_element()
                 } else {
-                    "Loading messages…"
+                    spinner::loading_area(
+                        "messages-loading",
+                        "Loading messages…",
+                        theme.muted_foreground,
+                    )
+                    .into_any_element()
                 })
                 .when(failed, |body| {
                     body.child(

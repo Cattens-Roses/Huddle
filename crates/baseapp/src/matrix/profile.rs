@@ -748,11 +748,12 @@ impl MatrixClient {
             );
         }
         if self.person_loading {
-            body = body.child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Refreshing profile…"),
-            );
+            body = body.child(super::spinner::loading(
+                "person-refreshing",
+                "Refreshing profile…",
+                px(16.),
+                cx.theme().muted_foreground,
+            ));
         }
         body.into_any_element()
     }
@@ -946,11 +947,12 @@ impl MatrixClient {
                 cx,
             ));
         if self.profile.loading {
-            body = body.child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Loading profile and available fields…"),
-            );
+            body = body.child(super::spinner::loading(
+                "profile-loading",
+                "Loading profile and available fields…",
+                px(16.),
+                cx.theme().muted_foreground,
+            ));
         }
         if let Some(error) = &self.profile.error {
             body = body.child(
