@@ -634,10 +634,17 @@ pub fn render(
     div()
         .flex()
         .flex_col()
-        .gap_1()
         .min_w_0()
         .children(rich.iter().enumerate().map(|(index, block)| {
-            render_block(
+            let above = match index.checked_sub(1).map(|i| &rich[i]) {
+                None => 0.,
+                // List items stay close together.
+                Some(Block::Item { .. }) if matches!(block, Block::Item { .. }) => 4.,
+                // A blank line between paragraphs is about one line tall.
+                Some(Block::Text(_)) if matches!(block, Block::Text(_)) => 14.,
+                Some(_) => 8.,
+            };
+            div().mt(px(above)).child(render_block(
                 &format!("{id}-{index}"),
                 block,
                 faded,
@@ -645,7 +652,7 @@ pub fn render(
                 mark,
                 on_select,
                 cx,
-            )
+            ))
         }))
         .into_any_element()
 }
