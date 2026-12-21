@@ -37,11 +37,23 @@ struct Segment {
     link: Option<usize>,
 }
 
+/// How a block of text sits in its row.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
 #[derive(Clone, Default)]
 pub struct Line {
     text: String,
     segments: Vec<Segment>,
     links: Vec<String>,
+    align: Align,
+    /// 1 to 6 for a heading, 0 for anything else.
+    level: u8,
 }
 
 #[derive(Clone)]
@@ -56,6 +68,11 @@ pub enum Block {
         line: Line,
     },
     Rule,
+    /// Rows of cells; the first `header` rows are column headings.
+    Table {
+        header: usize,
+        rows: Vec<Vec<Line>>,
+    },
 }
 
 pub type Rich = Vec<Block>;
@@ -101,6 +118,23 @@ impl Line {
             marks,
             link,
         });
+    }
+
+    /// Adds another line after this one, on a new row.
+    fn append(&mut self, other: &Line) {
+        if !self.text.is_empty() {
+            self.segment("\n", Marks::default(), None);
+        }
+        let shift = self.text.len();
+        let links = self.links.len();
+        self.text.push_str(&other.text);
+        self.links.extend(other.links.iter().cloned());
+        self.segments
+            .extend(other.segments.iter().map(|segment| Segment {
+                range: segment.range.start + shift..segment.range.end + shift,
+                marks: segment.marks,
+                link: segment.link.map(|link| link + links),
+            }));
     }
 
     fn trim_end(&mut self) {
@@ -184,19 +218,31 @@ struct Builder {
     link: Option<String>,
     lists: Vec<Option<u64>>,
     item: Option<String>,
+    /// Inside a list item, so later paragraphs keep its indent.
+    in_item: bool,
+    align: Align,
+    /// Keep spaces and line breaks as written.
+    preserve: bool,
 }
 
 impl Builder {
     fn flush(&mut self) {
         self.line.trim_end();
-        let line = std::mem::take(&mut self.line);
+        let mut line = std::mem::take(&mut self.line);
         if line.is_blank() {
             return;
         }
+        line.align = self.align;
+        let depth = self.lists.len().saturating_sub(1);
         match self.item.take() {
             Some(bullet) => self.blocks.push(Block::Item {
-                depth: self.lists.len().saturating_sub(1),
+                depth,
                 bullet,
+                line,
+            }),
+            None if self.in_item && !self.lists.is_empty() => self.blocks.push(Block::Item {
+                depth,
+                bullet: String::new(),
                 line,
             }),
             None => self.blocks.push(Block::Text(line)),
@@ -204,10 +250,15 @@ impl Builder {
     }
 
     fn text(&mut self, text: &str) {
+        if self.preserve {
+            self.line.push(text, self.marks, self.link.as_deref());
+            return;
+        }
         let mut collapsed = String::with_capacity(text.len());
         let mut space = self.line.text.is_empty() || self.line.text.ends_with(char::is_whitespace);
         for ch in text.chars() {
-            if ch.is_whitespace() {
+            // A non-breaking space is an indent the author asked for, so it stays.
+            if ch.is_whitespace() && ch != '\u{a0}' {
                 if !space {
                     collapsed.push(' ');
                     space = true;
@@ -229,6 +280,8 @@ impl Builder {
     fn nested(&mut self, node: &NodeRef) -> Vec<Block> {
         let mut inner = Builder {
             marks: self.marks,
+            align: self.align,
+            preserve: self.preserve,
             ..Builder::default()
         };
         inner.children(node);
@@ -258,6 +311,24 @@ impl Builder {
                 .map(|attribute| attribute.value.to_string())
         };
         let saved = self.marks;
+        let saved_align = self.align;
+        let saved_preserve = self.preserve;
+        if matches!(
+            name,
+            "p" | "div" | "td" | "th" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "span"
+        ) {
+            let style = attribute("style").unwrap_or_default();
+            let align = attribute("align").or_else(|| style_value(&style, "text-align"));
+            match align.as_deref().map(str::trim) {
+                Some("center") => self.align = Align::Center,
+                Some("right") | Some("end") => self.align = Align::Right,
+                Some("left") | Some("start") | Some("justify") => self.align = Align::Left,
+                _ => {}
+            }
+            if style_value(&style, "white-space").is_some_and(|value| value.starts_with("pre")) {
+                self.preserve = true;
+            }
+        }
         match name {
             "mx-reply" | "script" | "style" | "head" => {}
             "b" | "strong" => {
@@ -276,7 +347,7 @@ impl Builder {
                 self.marks.underline = true;
                 self.children(node);
             }
-            "code" => {
+            "code" | "kbd" | "samp" | "tt" => {
                 self.marks.code = true;
                 self.children(node);
             }
@@ -290,24 +361,57 @@ impl Builder {
                 self.children(node);
                 self.link = previous;
             }
+            "input" => {
+                if attribute("type").as_deref() == Some("checkbox") {
+                    let mark = if attribute("checked").is_some() {
+                        "\u{2611} "
+                    } else {
+                        "\u{2610} "
+                    };
+                    self.line.push(mark, self.marks, None);
+                }
+            }
             "img" => {
                 if let Some(alt) = attribute("alt").or_else(|| attribute("title")) {
                     self.text(&alt);
                 }
             }
             "br" => self.line.push("\n", self.marks, None),
-            "p" | "div" | "tr" | "details" | "summary" | "table" | "thead" | "tbody" => {
+            "table" => {
                 self.flush();
+                self.table(node);
+            }
+            "p" | "div" | "tr" | "details" | "summary" | "thead" | "tbody" | "tfoot" | "dl"
+            | "dt" | "figure" | "figcaption" | "section" | "article" | "header" | "footer"
+            | "main" | "nav" | "aside" => {
+                self.flush();
+                if name == "dt" {
+                    self.marks.bold = true;
+                }
                 self.children(node);
                 self.flush();
+            }
+            "dd" => {
+                self.flush();
+                // A definition sits one step in from its term.
+                self.lists.push(None);
+                self.lists.push(None);
+                let previous = std::mem::replace(&mut self.in_item, true);
+                self.children(node);
+                self.flush();
+                self.in_item = previous;
+                self.lists.pop();
+                self.lists.pop();
             }
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 self.flush();
                 self.marks.bold = true;
                 self.children(node);
                 self.line.trim_end();
-                let line = std::mem::take(&mut self.line);
+                let mut line = std::mem::take(&mut self.line);
                 if !line.is_blank() {
+                    line.align = self.align;
+                    line.level = name[1..].parse().unwrap_or(3);
                     self.blocks.push(Block::Heading(line));
                 }
             }
@@ -335,6 +439,9 @@ impl Builder {
                 self.children(node);
                 self.flush();
                 self.lists.pop();
+                if self.lists.is_empty() {
+                    self.in_item = false;
+                }
             }
             "li" => {
                 self.flush();
@@ -347,8 +454,10 @@ impl Builder {
                     _ => "•".to_owned(),
                 };
                 self.item = Some(bullet);
+                let previous = std::mem::replace(&mut self.in_item, true);
                 self.children(node);
                 self.flush();
+                self.in_item = previous;
             }
             "hr" => {
                 self.flush();
@@ -357,7 +466,112 @@ impl Builder {
             _ => self.children(node),
         }
         self.marks = saved;
+        self.align = saved_align;
+        self.preserve = saved_preserve;
     }
+
+    /// Lays a table out as rows of cells, each cell holding its text on one or more lines.
+    fn table(&mut self, node: &NodeRef) {
+        let mut rows = Vec::new();
+        let mut header = 0;
+        let mut seen_body = false;
+        fn collect(
+            builder: &Builder,
+            node: &NodeRef,
+            rows: &mut Vec<Vec<Line>>,
+            header: &mut usize,
+            seen_body: &mut bool,
+        ) {
+            for child in node.children() {
+                let NodeData::Element(element) = child.data() else {
+                    continue;
+                };
+                match &*element.name.local {
+                    "tr" => {
+                        let mut cells = Vec::new();
+                        let mut heading = true;
+                        for cell in child.children() {
+                            let NodeData::Element(cell_element) = cell.data() else {
+                                continue;
+                            };
+                            let kind: &str = &cell_element.name.local;
+                            if kind != "td" && kind != "th" {
+                                continue;
+                            }
+                            heading &= kind == "th";
+                            let align = cell_element
+                                .attrs
+                                .borrow()
+                                .iter()
+                                .find(|attribute| &*attribute.name.local == "align")
+                                .map(|attribute| attribute.value.to_string());
+                            let mut inner = Builder {
+                                marks: builder.marks,
+                                ..Builder::default()
+                            };
+                            inner.marks.bold |= kind == "th";
+                            inner.align = match align.as_deref() {
+                                Some("center") => Align::Center,
+                                Some("right") => Align::Right,
+                                _ => Align::Left,
+                            };
+                            inner.children(&cell);
+                            inner.flush();
+                            let mut line = Line::default();
+                            for block in &inner.blocks {
+                                match block {
+                                    Block::Text(text) | Block::Heading(text) => line.append(text),
+                                    Block::Item {
+                                        bullet, line: text, ..
+                                    } => {
+                                        let mut item = Line::default();
+                                        item.push(&format!("{bullet} "), Marks::default(), None);
+                                        item.append(text);
+                                        item.text = item.text.replace("\n", "");
+                                        line.append(&item);
+                                    }
+                                    Block::Code(code) => {
+                                        let mut text = Line::default();
+                                        text.push(code, Marks::default(), None);
+                                        line.append(&text);
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            line.align = inner.align;
+                            cells.push(line);
+                        }
+                        if !cells.is_empty() {
+                            if heading && !*seen_body {
+                                *header += 1;
+                            } else {
+                                *seen_body = true;
+                            }
+                            rows.push(cells);
+                        }
+                    }
+                    "thead" | "tbody" | "tfoot" => {
+                        collect(builder, &child, rows, header, seen_body)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        collect(self, node, &mut rows, &mut header, &mut seen_body);
+        if !rows.is_empty() {
+            self.blocks.push(Block::Table { header, rows });
+        }
+    }
+}
+
+/// Reads one property from an inline `style` attribute.
+fn style_value(style: &str, key: &str) -> Option<String> {
+    style.split(';').find_map(|rule| {
+        let (name, value) = rule.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case(key)
+            .then(|| value.trim().to_ascii_lowercase())
+    })
 }
 
 fn text_of(node: &NodeRef) -> String {
@@ -394,6 +608,13 @@ pub fn document<'a>(id: &str, rich: &'a Rich, out: &mut Vec<(String, &'a str)>) 
                 }
             }
             Block::Rule => {}
+            Block::Table { rows, .. } => {
+                for (r, row) in rows.iter().enumerate() {
+                    for (c, cell) in row.iter().enumerate() {
+                        out.push((format!("{id}-{r}-{c}"), &cell.text));
+                    }
+                }
+            }
         }
     }
     for (i, value) in rich.iter().enumerate() {
@@ -444,7 +665,11 @@ fn render_block(
     match block {
         Block::Text(line) => render_line(id, line, faded, on_link, chosen, mark, on_select, cx),
         Block::Heading(line) => div()
-            .text_size(theme.text(Text::Large))
+            .text_size(theme.text(match line.level {
+                1 => Text::Title,
+                2 | 3 => Text::Large,
+                _ => Text::Body,
+            }))
             .child(render_line(
                 id, line, faded, on_link, chosen, mark, on_select, cx,
             ))
@@ -516,6 +741,41 @@ fn render_block(
             .my_1()
             .bg(theme.border)
             .into_any_element(),
+        Block::Table { header, rows } => div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .overflow_hidden()
+            .children(rows.iter().enumerate().map(|(r, row)| {
+                div()
+                    .flex()
+                    .when(r > 0, |row| row.border_t_1().border_color(theme.border))
+                    .when(r < *header, |row| row.bg(theme.secondary))
+                    .children(row.iter().enumerate().map(|(c, cell)| {
+                        let cell_id = format!("{id}-{r}-{c}");
+                        let chosen = mark.range(&cell_id);
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px_2()
+                            .py_1()
+                            .when(c > 0, |cell| cell.border_l_1().border_color(theme.border))
+                            .child(render_line(
+                                &cell_id,
+                                cell,
+                                faded,
+                                on_link,
+                                chosen.as_ref(),
+                                mark,
+                                on_select,
+                                cx,
+                            ))
+                    }))
+            }))
+            .into_any_element(),
     }
 }
 
@@ -582,6 +842,8 @@ fn render_line(
     let links = clickable.into_iter().zip(targets).collect();
     div()
         .min_w_0()
+        .when(line.align == Align::Center, |line| line.text_center())
+        .when(line.align == Align::Right, |line| line.text_right())
         .text_color(if faded {
             theme.muted_foreground
         } else {
@@ -924,6 +1186,12 @@ pub fn preview(rich: &Rich) -> String {
             }
             Block::Quote(_) => continue,
             Block::Code(code) => code.clone(),
+            Block::Table { rows, .. } => rows
+                .iter()
+                .flatten()
+                .map(|cell| cell.text.replace('\n', " "))
+                .collect::<Vec<_>>()
+                .join(" "),
             Block::Rule => continue,
         };
         if !out.is_empty() {
@@ -950,6 +1218,16 @@ mod tests {
                 Block::Code(code) => format!("```{code}```"),
                 Block::Quote(inner) => format!("> {}", texts(inner).join(" | ")),
                 Block::Rule => "---".into(),
+                Block::Table { rows, .. } => rows
+                    .iter()
+                    .map(|row| {
+                        row.iter()
+                            .map(|cell| cell.text.clone())
+                            .collect::<Vec<_>>()
+                            .join(" | ")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" / "),
             })
             .collect()
     }
@@ -971,6 +1249,37 @@ mod tests {
                 .iter()
                 .any(|segment| segment.marks.bold && &line.text[segment.range.clone()] == "world")
         );
+    }
+
+    #[test]
+    fn keeps_list_paragraphs_indented_and_non_breaking_spaces() {
+        let rich = html("<ul><li><p>one</p><p>more</p></li></ul>");
+        assert!(matches!(
+            &rich[1],
+            Block::Item { bullet, depth: 0, .. } if bullet.is_empty()
+        ));
+        let rich = html("<p>\u{a0}\u{a0}indented</p>");
+        assert_eq!(texts(&rich), ["\u{a0}\u{a0}indented"]);
+    }
+
+    #[test]
+    fn reads_tables_alignment_and_task_lists() {
+        let rich = html(
+            "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td align=\"right\">2</td></tr></tbody></table>",
+        );
+        assert_eq!(texts(&rich), ["A | B / 1 | 2"]);
+        let Block::Table { header, rows } = &rich[0] else {
+            panic!()
+        };
+        assert_eq!(*header, 1);
+        assert!(rows[1][1].align == Align::Right);
+        let rich = html("<p style=\"text-align: center\">hi</p>");
+        let Block::Text(line) = &rich[0] else {
+            panic!()
+        };
+        assert!(line.align == Align::Center);
+        let rich = html("<ul><li><input type=\"checkbox\" checked> done</li></ul>");
+        assert_eq!(texts(&rich), ["• \u{2611} done"]);
     }
 
     #[test]
