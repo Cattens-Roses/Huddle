@@ -188,6 +188,11 @@ struct Upload {
     thumbnail: Option<playback::Thumbnail>,
 }
 
+/// Caps uploads below the server's limit; 0 leaves it to the server.
+pub fn set_upload_cap(megabytes: u32) {
+    limit::set_cap(megabytes);
+}
+
 #[derive(Clone)]
 struct Target {
     id: OwnedEventId,

@@ -172,6 +172,7 @@ struct Huddle {
     ambient_motion: bool,
     photo_compress: bool,
     photo_size: PhotoSize,
+    upload_cap: u32,
     search_depth: usize,
     hide_media: bool,
     ambient_started: Instant,
@@ -213,6 +214,7 @@ struct Preferences {
     ambient_motion: bool,
     photo_compress: bool,
     photo_size: PhotoSize,
+    upload_cap: u32,
     search_depth: usize,
     hide_media: bool,
     notifications: NotificationPreferences,
@@ -238,6 +240,7 @@ impl Default for Preferences {
             ambient_motion: true,
             photo_compress: true,
             photo_size: PhotoSize::Balanced,
+            upload_cap: 0,
             search_depth: matrix::DEFAULT_SEARCH_DEPTH,
             hide_media: false,
             notifications: NotificationPreferences::default(),
@@ -308,6 +311,7 @@ impl Preferences {
                     prefs.photo_compress = value.parse().unwrap_or(prefs.photo_compress)
                 }
                 "photo_size" => prefs.photo_size = PhotoSize::from_id(value),
+                "upload_cap" => prefs.upload_cap = value.parse().unwrap_or(prefs.upload_cap),
                 "search_depth" => {
                     prefs.search_depth = value
                         .parse::<usize>()
@@ -344,7 +348,7 @@ impl Preferences {
     }
     fn encode(self) -> String {
         format!(
-            "theme={}\nrounding={}\nblur={}\nblur_window={}\nfont_size={}\nicon_pack={}\ntransparent={}\ntransparency={}\nstillness={}\npace={}\nambient={}\nambient_style={}\nambient_motion={}\nphoto_compress={}\nphoto_size={}\nnotifications={}\nauto_update={}\ndownload_updates={}\nhide_media={}\nsearch_depth={}\n",
+            "theme={}\nrounding={}\nblur={}\nblur_window={}\nfont_size={}\nicon_pack={}\ntransparent={}\ntransparency={}\nstillness={}\npace={}\nambient={}\nambient_style={}\nambient_motion={}\nphoto_compress={}\nphoto_size={}\nnotifications={}\nauto_update={}\ndownload_updates={}\nhide_media={}\nsearch_depth={}\nupload_cap={}\n",
             self.theme.id(),
             self.rounding.id(),
             self.blur,
@@ -364,8 +368,19 @@ impl Preferences {
             self.auto_update,
             self.download_updates,
             self.hide_media,
-            self.search_depth
+            self.search_depth,
+            self.upload_cap
         )
+    }
+}
+
+/// The upload limits offered in settings, in MB. 0 leaves it to the server.
+const UPLOAD_CAPS: [u32; 7] = [0, 10, 25, 50, 100, 250, 500];
+
+fn upload_cap_label(megabytes: u32) -> String {
+    match megabytes {
+        0 => "Server limit".into(),
+        _ => format!("{megabytes} MB"),
     }
 }
 
@@ -441,6 +456,17 @@ mod notification_preferences_tests {
         assert_eq!(restored.notifications, prefs.notifications);
         assert_eq!(restored.font_size, 18.);
         assert!(!restored.photo_compress);
+    }
+
+    #[test]
+    fn upload_cap_round_trips_and_old_configs_use_the_server_limit() {
+        let prefs = Preferences {
+            upload_cap: 50,
+            ..Default::default()
+        };
+        assert_eq!(Preferences::parse(&prefs.encode()).upload_cap, 50);
+        assert_eq!(Preferences::parse("font_size=16\n").upload_cap, 0);
+        assert_eq!(Preferences::parse("upload_cap=nope\n").upload_cap, 0);
     }
 
     #[test]
@@ -526,6 +552,7 @@ impl Huddle {
             ambient_motion: prefs.ambient_motion,
             photo_compress: prefs.photo_compress,
             photo_size: prefs.photo_size,
+            upload_cap: prefs.upload_cap,
             search_depth: prefs.search_depth,
             hide_media: prefs.hide_media,
             ambient_started: Instant::now(),
@@ -553,6 +580,7 @@ impl Huddle {
                     let mut client = matrix::MatrixClient::new(cx);
                     client.set_photo_send(prefs.photo_compress, prefs.photo_size);
                     client.set_search_depth(prefs.search_depth);
+                    matrix::set_upload_cap(prefs.upload_cap);
                     client.set_media_spoilers(prefs.hide_media, cx);
                     client.set_notifications(prefs.notifications, cx);
                     client
@@ -620,6 +648,7 @@ impl Huddle {
             ambient_motion: self.ambient_motion,
             photo_compress: self.photo_compress,
             photo_size: self.photo_size,
+            upload_cap: self.upload_cap,
             search_depth: self.search_depth,
             hide_media: self.hide_media,
             notifications: self.notifications,
@@ -1647,6 +1676,26 @@ impl Render for Huddle {
                             }))
                     }))
                     .into_any_element();
+                let upload_cap = Picker::new(
+                    "upload-cap",
+                    &self.popovers,
+                    upload_cap_label(self.upload_cap),
+                )
+                .width(Picker::NARROW)
+                .items(UPLOAD_CAPS.into_iter().map(|cap| {
+                    MenuItem::new(
+                        SharedString::from(format!("upload-cap-{cap}")),
+                        upload_cap_label(cap),
+                    )
+                    .selected(cap == self.upload_cap)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.upload_cap = cap;
+                        matrix::set_upload_cap(cap);
+                        this.save();
+                        cx.notify();
+                    }))
+                }))
+                .into_any_element();
                 let search_depth = Picker::new(
                     "search-depth",
                     &self.popovers,
@@ -1872,7 +1921,7 @@ impl Render for Huddle {
                                 self.row("Cover photos and videos", "Hide attachments and reply thumbnails until you click to reveal them", hide_media, cx).into_any_element(),
                             ], cx))
                             .child(self.settings_card(
-                                "Sending photos",
+                                "Sending files",
                                 vec![
                                         self.row(
                                             "Compress before sending",
@@ -1885,6 +1934,13 @@ impl Render for Huddle {
                                             "Photo size",
                                             "Longest side kept on a compressed photo",
                                             photo_size,
+                                            cx,
+                                        )
+                                        .into_any_element(),
+                                        self.row(
+                                            "File size limit",
+                                            "Largest file to send, within your server's limit",
+                                            upload_cap,
                                             cx,
                                         )
                                         .into_any_element(),

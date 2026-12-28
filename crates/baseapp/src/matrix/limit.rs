@@ -1,13 +1,25 @@
-//! The largest upload the signed-in account's server accepts.
+//! The largest upload allowed: the server's limit, or a lower one chosen in settings.
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Used until the server answers, and if it can't.
 const DEFAULT: usize = 20 * 1024 * 1024;
 
 static LIMIT: AtomicUsize = AtomicUsize::new(DEFAULT);
+static CAP: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 pub(super) fn get() -> usize {
-    LIMIT.load(Ordering::Relaxed)
+    LIMIT
+        .load(Ordering::Relaxed)
+        .min(CAP.load(Ordering::Relaxed))
+}
+
+/// The user's own limit in MB, where 0 leaves it to the server.
+pub(super) fn set_cap(megabytes: u32) {
+    let bytes = match megabytes {
+        0 => usize::MAX,
+        _ => (megabytes as usize).saturating_mul(0x10_0000),
+    };
+    CAP.store(bytes, Ordering::Relaxed);
 }
 
 /// `None` goes back to the default, for a newly opened account.
