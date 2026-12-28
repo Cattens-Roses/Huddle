@@ -1,23 +1,23 @@
 //! Bounded file reads shared by picking, pasting, and dropping attachments.
 use std::{io::Read as _, path::Path};
 
-pub(super) fn read(path: &Path) -> Result<(String, Vec<u8>), &'static str> {
+pub(super) fn read(path: &Path) -> Result<(String, Vec<u8>), String> {
     let metadata = path
         .metadata()
-        .map_err(|_| "That file couldn't be opened.")?;
+        .map_err(|_| "That file couldn't be opened.".to_owned())?;
     if !metadata.is_file() {
-        return Err("Choose a file, not a folder.");
+        return Err("Choose a file, not a folder.".into());
     }
-    if metadata.len() > super::UPLOAD_LIMIT as u64 {
-        return Err("That file is too large. Choose one under 20 MB.");
+    if metadata.len() > super::limit::get() as u64 {
+        return Err(super::limit::too_large("one"));
     }
-    let file = std::fs::File::open(path).map_err(|_| "That file couldn't be opened.")?;
+    let file = std::fs::File::open(path).map_err(|_| "That file couldn't be opened.".to_owned())?;
     let mut bytes = Vec::new();
-    file.take(super::UPLOAD_LIMIT as u64 + 1)
+    file.take((super::limit::get() as u64).saturating_add(1))
         .read_to_end(&mut bytes)
-        .map_err(|_| "That file couldn't be opened.")?;
-    if bytes.len() > super::UPLOAD_LIMIT {
-        return Err("That file is too large. Choose one under 20 MB.");
+        .map_err(|_| "That file couldn't be opened.".to_owned())?;
+    if bytes.len() > super::limit::get() {
+        return Err(super::limit::too_large("one"));
     }
     let name = path
         .file_name()
@@ -58,7 +58,7 @@ mod tests {
             .create_new(true)
             .open(&path)
             .unwrap();
-        file.set_len(super::super::UPLOAD_LIMIT as u64 + 1).unwrap();
+        file.set_len(super::super::limit::get() as u64 + 1).unwrap();
         drop(file);
         let result = read(&path);
         std::fs::remove_file(path).unwrap();

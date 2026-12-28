@@ -409,8 +409,9 @@ pub async fn apply(client: &Client, id: &OwnedRoomId, action: Action) -> Result<
         Action::Avatar { bytes, mime } => {
             require(p.avatar)?;
             anyhow::ensure!(
-                bytes.len() <= super::super::UPLOAD_LIMIT,
-                "That file is too large. Choose one under 20 MB."
+                bytes.len() <= super::super::limit::get(),
+                "{}",
+                super::super::limit::too_large("one")
             );
             let mime: mime::Mime = mime.parse()?;
             anyhow::ensure!(

@@ -1193,6 +1193,16 @@ impl Worker {
         post(&self.outbox, Update::SignedIn { user, name, avatar });
         post(&self.outbox, Update::Accounts(load_accounts().users()));
 
+        // Servers set their own upload limit, so ask without holding up sync.
+        super::limit::set(None);
+        let limit_client = client.clone();
+        self.tasks.push(tokio::spawn(async move {
+            match limit_client.load_or_fetch_max_upload_size().await {
+                Ok(bytes) => super::limit::set(Some(bytes.into())),
+                Err(error) => log::warn!("matrix: could not read the upload limit: {error}"),
+            }
+        }));
+
         let outbox = self.outbox.clone();
         let shared = self.shared.clone();
         client.add_event_handler(move |raw: Raw<AnySyncTimelineEvent>, room: Room| {

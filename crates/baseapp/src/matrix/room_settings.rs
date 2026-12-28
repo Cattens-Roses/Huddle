@@ -231,16 +231,17 @@ impl MatrixClient {
             let result = cx
                 .background_spawn(async move {
                     use std::io::Read as _;
-                    let file =
-                        std::fs::File::open(path).map_err(|_| "That file couldn't be opened.")?;
+                    let file = std::fs::File::open(path)
+                        .map_err(|_| "That file couldn't be opened.".to_owned())?;
                     let mut bytes = Vec::new();
-                    file.take(UPLOAD_LIMIT as u64 + 1)
+                    file.take((limit::get() as u64).saturating_add(1))
                         .read_to_end(&mut bytes)
-                        .map_err(|_| "That file couldn't be read.")?;
-                    if bytes.len() > UPLOAD_LIMIT {
-                        return Err("Choose an icon under 20 MB.");
+                        .map_err(|_| "That file couldn't be read.".to_owned())?;
+                    if bytes.len() > limit::get() {
+                        return Err(limit::too_large("an icon"));
                     }
-                    let format = sniff(&bytes).ok_or("Choose a PNG, JPEG, GIF or WebP image.")?;
+                    let format =
+                        sniff(&bytes).ok_or("Choose a PNG, JPEG, GIF or WebP image.".to_owned())?;
                     Ok((bytes, mime_of(format).to_owned()))
                 })
                 .await;

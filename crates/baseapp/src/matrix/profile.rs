@@ -358,8 +358,9 @@ pub async fn save(client: &Client, edit: Edit) -> anyhow::Result<Saved> {
     )?;
     if let AvatarEdit::Upload { bytes, mime } = &edit.avatar {
         anyhow::ensure!(
-            !bytes.is_empty() && bytes.len() <= UPLOAD_LIMIT && sniff(bytes).is_some(),
-            "Choose a supported profile photo under 20 MB."
+            !bytes.is_empty() && bytes.len() <= limit::get() && sniff(bytes).is_some(),
+            "Choose a supported profile photo under {}.",
+            limit::label()
         );
         let mime: mime::Mime = mime.parse()?;
         anyhow::ensure!(
@@ -426,8 +427,9 @@ pub async fn save(client: &Client, edit: Edit) -> anyhow::Result<Saved> {
             }
             AvatarEdit::Upload { bytes, mime } => {
                 anyhow::ensure!(
-                    bytes.len() <= UPLOAD_LIMIT,
-                    "Choose a profile photo under 20 MB."
+                    bytes.len() <= limit::get(),
+                    "Choose a profile photo under {}.",
+                    limit::label()
                 );
                 let mime: mime::Mime = mime.parse()?;
                 Some(account.upload_avatar(&mime, bytes.to_vec()).await?)

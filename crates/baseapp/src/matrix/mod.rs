@@ -1,6 +1,7 @@
 mod backend;
 mod composer_shortcuts;
 mod download_ui;
+mod limit;
 mod media_spoiler;
 mod media_ui;
 mod media_zoom;
@@ -186,8 +187,6 @@ struct Upload {
     duration: Option<Duration>,
     thumbnail: Option<playback::Thumbnail>,
 }
-
-const UPLOAD_LIMIT: usize = 20 * 1024 * 1024;
 
 #[derive(Clone)]
 struct Target {
@@ -2744,8 +2743,8 @@ impl MatrixClient {
             self.notify("That file couldn't be opened.", true, cx);
             return;
         };
-        if bytes.len() > UPLOAD_LIMIT {
-            self.notify("That file is too large. Choose one under 20 MB.", true, cx);
+        if bytes.len() > limit::get() {
+            self.notify(limit::too_large("one"), true, cx);
             return;
         }
         self.cancel_compress();
@@ -2869,8 +2868,8 @@ impl MatrixClient {
             self.notify("That file couldn't be opened.", true, cx);
             return None;
         };
-        if bytes.len() > UPLOAD_LIMIT {
-            self.notify("That file is too large. Choose one under 20 MB.", true, cx);
+        if bytes.len() > limit::get() {
+            self.notify(limit::too_large("one"), true, cx);
             return None;
         }
         let Some(format) = sniff(&bytes) else {
