@@ -95,7 +95,7 @@ impl Line {
             None if marks.code => self.segment(text, marks, None),
             None => {
                 let mut at = 0;
-                for found in urls(text) {
+                for found in links(text) {
                     self.segment(&text[at..found.start], marks, None);
                     let index = self.links.len();
                     self.links.push(text[found.clone()].to_owned());
@@ -145,6 +145,53 @@ impl Line {
             segment.range.start < segment.range.end
         });
     }
+}
+
+/// Everything in `text` that can be clicked, in order.
+fn links(text: &str) -> Vec<Range<usize>> {
+    let mut found = urls(text);
+    let outside: Vec<_> = aliases(text)
+        .into_iter()
+        .filter(|alias| {
+            !found
+                .iter()
+                .any(|url| url.start < alias.end && alias.start < url.end)
+        })
+        .collect();
+    found.extend(outside);
+    found.sort_by_key(|range| range.start);
+    found
+}
+
+/// Finds room addresses written on their own, such as `#cafe:example.org`.
+fn aliases(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    for (start, _) in text.match_indices('#') {
+        if text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|before| !before.is_whitespace() && !"([{<\"'„".contains(before))
+        {
+            continue;
+        }
+        let rest = &text[start + 1..];
+        let Some(colon) = rest.find(|c: char| c == ':' || c == '#' || c.is_whitespace()) else {
+            continue;
+        };
+        if colon == 0 || !rest[colon..].starts_with(':') {
+            continue;
+        }
+        let server = &rest[colon + 1..];
+        let length = server
+            .find(|c: char| !(c.is_ascii_alphanumeric() || ".-:".contains(c)))
+            .unwrap_or(server.len());
+        let server = server[..length].trim_end_matches(['.', '-', ':']);
+        // A dot keeps notes such as `#todo:later` as plain text.
+        if server.contains('.') {
+            found.push(start..start + 1 + colon + 1 + server.len());
+        }
+    }
+    found
 }
 
 /// Finds web and Matrix addresses so they can be clicked.
@@ -1299,6 +1346,15 @@ mod tests {
             panic!()
         };
         assert_eq!(line.links, ["https://example.org"]);
+    }
+
+    #[test]
+    fn finds_room_addresses_outside_urls() {
+        let text = "wejdź na #cafe:noevil.pl. albo (#a:b.org:8448)";
+        let found: Vec<_> = links(text).into_iter().map(|range| &text[range]).collect();
+        assert_eq!(found, ["#cafe:noevil.pl", "#a:b.org:8448"]);
+        assert!(links("#todo:later x#a:b.org # tytuł").is_empty());
+        assert_eq!(links("https://matrix.to/#/#cafe:noevil.pl").len(), 1);
     }
 
     #[test]

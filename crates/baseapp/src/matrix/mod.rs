@@ -2987,6 +2987,14 @@ impl MatrixClient {
     }
 
     fn follow(&mut self, target: &str, cx: &mut Context<Self>) {
+        // A bare `#room:server` behaves like its matrix.to link.
+        let link;
+        let target = if target.starts_with('#') {
+            link = format!("https://matrix.to/#/{target}");
+            link.as_str()
+        } else {
+            target
+        };
         if crate::deep_link::parse(target).is_ok() {
             self.pending_matrix_link = Some(target.to_owned());
             cx.notify();
