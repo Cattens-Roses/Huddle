@@ -97,6 +97,8 @@ pub struct RoomSummary {
     pub can_edit_name: bool,
     pub can_edit_topic: bool,
     pub topic: Option<String>,
+    /// The addresses such as `#room:server` that lead here.
+    pub aliases: Vec<String>,
     pub avatar: Option<OwnedMxcUri>,
     pub kind: RoomKind,
     pub invite: bool,
@@ -2694,6 +2696,12 @@ async fn summaries(client: &Client) -> Vec<RoomSummary> {
             can_edit_name: permissions.name,
             can_edit_topic: permissions.topic,
             topic: room.topic().filter(|topic| !topic.trim().is_empty()),
+            aliases: room
+                .canonical_alias()
+                .into_iter()
+                .chain(room.alt_aliases())
+                .map(|alias| alias.to_string())
+                .collect(),
             avatar: summary_avatar(&room, kind, client.user_id()).await,
             kind,
             invite: state == RoomState::Invited,

@@ -165,6 +165,7 @@ mod tests {
             can_edit_name: false,
             can_edit_topic: false,
             topic: None,
+            aliases: Vec::new(),
             avatar: None,
             encrypted: false,
             members: 2,

@@ -3026,14 +3026,14 @@ impl MatrixClient {
         }
         match target {
             crate::deep_link::Target::Room { address, .. } => {
-                if self
-                    .rooms
-                    .iter()
-                    .any(|room| room.id.as_str() == address.as_str() && !room.invite)
-                {
-                    if let Ok(id) = address.as_str().parse::<OwnedRoomId>() {
-                        self.reveal(id, Some(window), cx);
-                    }
+                let joined = self.rooms.iter().find(|room| {
+                    !room.invite
+                        && (room.id.as_str() == address.as_str()
+                            || room.aliases.iter().any(|alias| alias == address.as_str()))
+                });
+                if let Some(id) = joined.map(|room| room.id.clone()) {
+                    self.dialog = None;
+                    self.reveal(id, Some(window), cx);
                     return;
                 }
                 self.show_dialog(Dialog::Join, window, cx);
@@ -3062,7 +3062,15 @@ impl MatrixClient {
     }
 
     fn prepare_selection(&self) {
+        let about = (self.dialog == Some(Dialog::About))
+            .then(|| self.about.as_ref().and_then(|id| self.summary(id)))
+            .flatten()
+            .and_then(|room| room.topic.as_deref())
+            .map(rich::plain);
         let mut document = Vec::new();
+        if let Some(about) = &about {
+            rich::document("about", about, &mut document);
+        }
         if let Some(timeline) = self.timeline() {
             for message in &timeline.messages {
                 rich::document(
@@ -9521,16 +9529,18 @@ impl MatrixClient {
                     .child(
                         div()
                             .id("about-topic")
-                            .flex()
-                            .flex_col()
                             .max_h(px(360.))
                             .overflow_y_scroll()
                             .text_color(theme.foreground)
-                            .children(topic.lines().map(|line| {
-                                // An empty line still takes up its height.
-                                let line = if line.is_empty() { " " } else { line };
-                                div().child(line.to_owned())
-                            })),
+                            .child(rich::render(
+                                "about",
+                                &rich::plain(&topic),
+                                false,
+                                &self.on_link(cx),
+                                &self.selection,
+                                &self.on_select(cx),
+                                cx,
+                            )),
                     )
                     .into_any_element()
             }
