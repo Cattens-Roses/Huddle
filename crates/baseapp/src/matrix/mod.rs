@@ -136,6 +136,7 @@ enum Dialog {
     Profile,
     Accounts,
     Browse,
+    About,
 }
 
 /// What the security dialog is showing.
@@ -496,6 +497,8 @@ pub struct MatrixClient {
     linked_names: HashMap<OwnedRoomId, String>,
     linked_name_requests: HashMap<OwnedRoomId, Instant>,
     removing_space: Option<(OwnedRoomId, String)>,
+    /// The room or space whose description is open.
+    about: Option<OwnedRoomId>,
     room: Option<OwnedRoomId>,
     rail_groups: rail_groups::Layout,
     rail_hover: Option<String>,
@@ -647,6 +650,7 @@ impl MatrixClient {
             linked_names: HashMap::new(),
             linked_name_requests: HashMap::new(),
             removing_space: None,
+            about: None,
             room: None,
             rail_groups: rail_groups::Layout::default(),
             rail_hover: None,
@@ -3296,6 +3300,11 @@ impl MatrixClient {
         self.show_dialog(Dialog::RemoveSpace, window, cx);
     }
 
+    fn open_about(&mut self, id: OwnedRoomId, window: &mut Window, cx: &mut Context<Self>) {
+        self.about = Some(id);
+        self.show_dialog(Dialog::About, window, cx);
+    }
+
     fn open_room_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.room.clone() {
             self.open_room_settings_for(id, window, cx);
@@ -3393,6 +3402,7 @@ impl MatrixClient {
             | Dialog::Security
             | Dialog::RoomSettings
             | Dialog::Accounts
+            | Dialog::About
             | Dialog::Profile => "",
         };
         if dialog == Dialog::Browse {
@@ -3458,7 +3468,7 @@ impl MatrixClient {
                     self.save_room_settings(cx);
                     return;
                 }
-                Dialog::Choose | Dialog::Accounts => return,
+                Dialog::Choose | Dialog::Accounts | Dialog::About => return,
                 Dialog::Browse => {
                     self.search_directory(text, 0);
                     cx.notify();
@@ -5761,6 +5771,7 @@ impl MatrixClient {
                     .when_some(space, |sidebar, space| {
                         let id = space.id.clone();
                         let settings_id = id.clone();
+                        let about_id = id.clone();
                         sidebar.child(
                             div()
                                 .px_2()
@@ -5768,6 +5779,17 @@ impl MatrixClient {
                                 .flex()
                                 .flex_col()
                                 .gap_2()
+                                .child(
+                                    Button::new("space-about")
+                                        .ghost()
+                                        .small()
+                                        .w_full()
+                                        .icon("icons/info.svg")
+                                        .label("About this space")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.open_about(about_id.clone(), window, cx)
+                                        })),
+                                )
                                 .when(space.can_manage, |body| {
                                     body.child(
                                         Button::new("space-settings")
@@ -8610,17 +8632,37 @@ impl MatrixClient {
                             .mx_1()
                             .bg(theme.border),
                     )
-                    .child(
+                    .child({
+                        let id = room.id.clone();
                         div()
+                            .id("chat-topic")
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .cursor_pointer()
                             .text_size(theme.text(Text::Small))
                             .text_color(theme.muted_foreground)
-                            .child(topic.lines().next().unwrap_or_default().to_owned()),
-                    )
+                            .hover(|style| style.text_color(theme.foreground))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_about(id.clone(), window, cx)
+                            }))
+                            .child(topic.lines().next().unwrap_or_default().to_owned())
+                    })
             })
             .child(div().flex_1())
+            .when(!direct, |header| {
+                let id = room.id.clone();
+                header.child(
+                    Button::new("room-about")
+                        .ghost()
+                        .small()
+                        .icon("icons/info.svg")
+                        .tooltip("About this room")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_about(id.clone(), window, cx)
+                        })),
+                )
+            })
             .child({
                 let id = room.id.clone();
                 Button::new("room-mute")
@@ -9462,6 +9504,36 @@ impl MatrixClient {
                 .into_any_element(),
             Dialog::Profile => self.render_profile(cx),
             Dialog::Browse => self.render_browse(cx),
+            Dialog::About => {
+                let room = self.about.as_ref().and_then(|id| self.summary(id));
+                let name = room.map_or_else(|| "Unavailable".to_owned(), |room| room.name.clone());
+                let detail = room.map_or_else(String::new, |room| match room.members {
+                    1 => "1 member".to_owned(),
+                    members => format!("{members} members"),
+                });
+                let topic = room
+                    .and_then(|room| room.topic.clone())
+                    .unwrap_or_else(|| "No description yet.".to_owned());
+                Modal::new("dialog-about", name)
+                    .detail(detail)
+                    .close_button()
+                    .on_dismiss(close)
+                    .child(
+                        div()
+                            .id("about-topic")
+                            .flex()
+                            .flex_col()
+                            .max_h(px(360.))
+                            .overflow_y_scroll()
+                            .text_color(theme.foreground)
+                            .children(topic.lines().map(|line| {
+                                // An empty line still takes up its height.
+                                let line = if line.is_empty() { " " } else { line };
+                                div().child(line.to_owned())
+                            })),
+                    )
+                    .into_any_element()
+            }
             Dialog::Accounts => {
                 let rows: Vec<_> = self
                     .accounts
