@@ -1,24 +1,24 @@
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Mon, 21 Dec 2026 18:20:33 +0000
+Date: Tue, 29 Dec 2026 01:25:43 +0000
 Description: Huddle apt repository
 Label: huddle
 Origin: huddle
 Suite: stable
 MD5Sum:
- c45f2564c3b9e78e7eee0f934aa03a73             3800 Packages
- 4c52a6008401fecad82ea1f353a49aea              972 Packages.gz
- 89f83eef1f1a6fcc48d411f313a23159              171 Release
+ 70397f288f44308d839ef61ce298112c             3800 Packages
+ 4016cfa3f62a089fa6b5f213f69629e3              974 Packages.gz
+ d654cbf2b2aa892d0fc66d9f2e64da07              171 Release
 SHA1:
- e2a449b20398211315be44c47cd42fe137429776             3800 Packages
- a9dcb018760a8ff70a1d0b24439f95a50b6cd497              972 Packages.gz
- 60ab463523c877dc07c80aab89297be94b6bca39              171 Release
+ 649128562034f983dc93ef2b4912be907beb139a             3800 Packages
+ d417a637a0a81a20b38dd347244a8b5552d82501              974 Packages.gz
+ 1956772a25a0434f90c456eb00ac86bb15d24c4e              171 Release
 SHA256:
- 7f6989dd061e5db5345a52de715dad8a330e58760fd3743d9b5b9ff96817172d             3800 Packages
- 06be303914bd55aeb0f35dea5d76a34e5846fbed6d573ff3c1777baae96809e2              972 Packages.gz
- 9ba79ee9cc11eab7b11d56fceaa2e4e11559b0f53fa0282b0dd9eefc6a91477a              171 Release
+ 3b91167ff0f1c6c10186ff1cfd08f983e123ffbe4ea564060a622c3a7670cd46             3800 Packages
+ 2068cdac47b3b91535ecf0e653676bea09452774649d9ac6a07c7addab94a6a7              974 Packages.gz
+ c98febbdbf37b30459256d140d60e208a34407021fd23275dd4558b548e61ba4              171 Release
 SHA512:
- 7fbf7ac121275b9c11a9d48cbb144a02297f69d355441bbf6ded5bae147090650aba556a358b0f6721b267ff410d850dd42fd7054c5d892f341639319e2f4746             3800 Packages
- 8af8dba695f691f4cba6024b98652cff375446fd38d41bc83ee3e45eb8f42f3960944e7a01360f80112c77ed0b8018bf22a2deca91575ffb3113f60184af0d59              972 Packages.gz
- 3a4ccff7ed59f2267cc49078c71414547cd93fe11c9effa5dc668e2b5e7c37bc12f87764105349d8a5f868e82d81060f21fd16209f1a5a22eab8e56f6ca8c747              171 Release
+ 999987766046357be67961dcc99b3031f57c7f6249ac7cd84dd28703a45d90486d6557ca2f7c650a4143a9f7471814b9b9a2566c246e7ae90f99776cb0dbf495             3800 Packages
+ e04a74df6026b49509d7eee6ec54756a20a273fe111801b92bfa3ebcfa100ebbc4a77a3d73b91efd23b439cc2d123d823270145af40d7932c8c1027303d34c39              974 Packages.gz
+ e436e2621eb40a5cb3fb26b0b0e915849815d0aca230cb8286b5c075cfd75b77252113b0013c34c9c16a020500e6405ada59eb172cf967a5517bd4cfc9ea09e5              171 Release
